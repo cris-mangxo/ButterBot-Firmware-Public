@@ -5,6 +5,10 @@
 #include "TailActivity.h"
 #include "TailTargetCases.h"
 #endif
+#ifdef BB_ESMX_CI32_SCORE_BENCH
+#include "TailScore.h"
+#include "TailScoreCases.h"
+#endif
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -131,6 +135,23 @@ bool measureTailActivity() {
     return success;
 }
 #endif
+#ifdef BB_ESMX_CI32_SCORE_BENCH
+bool measureTailScore() {
+    auto total = 0u;
+    auto errors = 0u;
+    const auto start = esp_timer_get_time();
+    for (const auto& sample : TailScoreCases) {
+        const auto result = boundTailScore(sample.parameters, sample.features);
+        const bool match = result.valid == sample.expected.valid && result.veto == sample.expected.veto &&
+                           result.lowerQ32 == sample.expected.lowerQ32;
+        errors += !match;
+        ++total;
+    }
+    const auto elapsed = esp_timer_get_time() - start;
+    std::printf("BB_SCORE_DONE %u %u %lld\n", total, errors, static_cast<long long>(elapsed));
+    return errors == 0;
+}
+#endif
 }
 
 extern "C" void* bb_clock_malloc(size_t bytes) {
@@ -160,6 +181,12 @@ extern "C" void app_main() {
 #ifdef BB_ESMX_CI32_TAIL_BENCH
     if (!measureTailActivity()) {
         std::puts("BB_CI32_FAIL tail_activity");
+        return;
+    }
+#endif
+#ifdef BB_ESMX_CI32_SCORE_BENCH
+    if (!measureTailScore()) {
+        std::puts("BB_CI32_FAIL tail_score");
         return;
     }
 #endif

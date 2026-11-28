@@ -34,3 +34,9 @@ Usa la imagen local en QEMU para ESP32-S3 con 8 MiB de PSRAM octal, SPI en modo 
 ## Medición opcional de la cola
 
 Con `-DBB_ESMX_CI32_TAIL_BENCH=ON`, agrega `TailTargetCases.h` al directorio de entradas. Declara `TailCases` en `EsMx::Pilot::Ci32Target` con los campos `name`, `samples`, `qualifierEndFrame` y `expectedFrames`. Referencia el PCM ya sellado de `Ci32Cases.h` y fija el final del calificador obtenido por el localizador CI16 en escritorio. `BB_TAIL_CASE` imprime muestras, tramas calculadas y esperadas, y microsegundos de la búsqueda de actividad. Este perfil recibe los índices como datos de prueba. La decisión de D6 y la detección de la palabra quedan fuera de esta medición.
+
+## Comprobación opcional del puntaje
+
+Con `-DBB_ESMX_CI32_SCORE_BENCH=ON`, proporciona `TailScoreCases.h` con un arreglo `TailScoreCases` en `EsMx::Pilot::Ci32Target`. Cada caso contiene los parámetros `ScoreParameters`, las cuatro entradas `FeaturesQ12` y un resultado `expected` de tipo `ScoreBound`. El arnés prueba la aritmética del veto sobre variables extraídas previamente y genera `BB_SCORE_DONE <casos> <desacuerdos> <microsegundos>`.
+
+Redondea los pesos al entero Q20 más cercano y las variables al entero Q12 más cercano. Representa el sesgo en Q32 por redondeo al más cercano y el umbral en Q32 por redondeo hacia arriba. El cálculo resta una cota superior del error de esos redondeos antes de comparar con el umbral. El módulo acepta magnitudes de hasta 64 para las variables, sesgo y umbral, y hasta 4 para los pesos. Una entrada fuera de rango se abstiene. Las etapas que extraen las variables y convierten unidades se prueban por separado.
