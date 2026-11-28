@@ -1,6 +1,10 @@
 #include "Audio/EsMxPilot/ClockModelVfs.h"
 #include "Ci32Cases.h"
 #include "ClockModelAssets.h"
+#ifdef BB_ESMX_CI32_TAIL_BENCH
+#include "TailActivity.h"
+#include "TailTargetCases.h"
+#endif
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -112,6 +116,21 @@ void reportHeap(const char* stage) {
                 heap_caps_get_free_size(ExternalHeap), heap_caps_get_largest_free_block(ExternalHeap),
                 heap_caps_get_minimum_free_size(ExternalHeap));
 }
+
+#ifdef BB_ESMX_CI32_TAIL_BENCH
+bool measureTailActivity() {
+    bool success = true;
+    for (const auto& item : TailCases) {
+        const auto start = esp_timer_get_time();
+        const auto frames = postQualifierFrames(item.samples, item.qualifierEndFrame);
+        const auto elapsed = esp_timer_get_time() - start;
+        success &= frames == item.expectedFrames;
+        std::printf("BB_TAIL_CASE %s %zu %d %d %lld\n", item.name, item.samples.size(),
+                    frames, item.expectedFrames, static_cast<long long>(elapsed));
+    }
+    return success;
+}
+#endif
 }
 
 extern "C" void* bb_clock_malloc(size_t bytes) {
@@ -138,6 +157,12 @@ extern "C" void app_main() {
     }
     std::printf("BB_CI32_VERIFY %lld\n", static_cast<long long>(esp_timer_get_time() - beforeVerify));
     std::puts("BB_CI32_MODEL_OK");
+#ifdef BB_ESMX_CI32_TAIL_BENCH
+    if (!measureTailActivity()) {
+        std::puts("BB_CI32_FAIL tail_activity");
+        return;
+    }
+#endif
     reportHeap("before");
 
     using Config = std::unique_ptr<ps_config_t, decltype(&ps_config_free)>;
