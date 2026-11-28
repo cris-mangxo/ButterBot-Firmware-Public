@@ -10,6 +10,7 @@
 #include <pocketsphinx.h>
 
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <memory>
 #include <string_view>
@@ -20,6 +21,49 @@ constexpr uint32_t ExternalHeap = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
 constexpr uint32_t InternalHeap = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 constexpr char Search[] = "bb-ci32-canonical";
 static_assert(EsMx::Pilot::ClockModelAssets::Densities == 32);
+static_assert(std::endian::native == std::endian::little);
+
+class Sha256 {
+public:
+    Sha256() {
+        mbedtls_sha256_init(&state);
+        status = mbedtls_sha256_starts(&state, 0);
+    }
+    ~Sha256() { mbedtls_sha256_free(&state); }
+    Sha256(const Sha256&) = delete;
+    Sha256& operator=(const Sha256&) = delete;
+
+    void add(const void* bytes, size_t size) {
+        if (status == 0 && size) {
+            status = mbedtls_sha256_update(&state, static_cast<const unsigned char*>(bytes), size);
+        }
+    }
+
+    void addBlock(const void* bytes, uint32_t size) {
+        add(&size, sizeof(size));
+        add(bytes, size);
+    }
+
+    std::array<char, 65> hex() {
+        std::array<char, 65> result{};
+        std::array<unsigned char, 32> raw{};
+        if (status == 0 && mbedtls_sha256_finish(&state, raw.data()) == 0) {
+            for (size_t i = 0; i < raw.size(); ++i) {
+                std::snprintf(result.data() + i * 2, 3, "%02x", static_cast<unsigned>(raw[i]));
+            }
+        }
+        return result;
+    }
+private:
+    mbedtls_sha256_context state;
+    int status;
+};
+
+std::array<char, 65> hashText(std::string_view value) {
+    Sha256 hash;
+    hash.add(value.data(), value.size());
+    return hash.hex();
+}
 
 bool verifyFile(const char* path, std::string_view expected) {
     using File = std::unique_ptr<FILE, decltype(&std::fclose)>;
@@ -28,30 +72,37 @@ bool verifyFile(const char* path, std::string_view expected) {
         return false;
     }
 
-    mbedtls_sha256_context state;
-    mbedtls_sha256_init(&state);
-    int status = mbedtls_sha256_starts(&state, 0);
+    Sha256 hash;
     std::array<unsigned char, 384> block;
-    while (status == 0) {
+    while (true) {
         const auto bytes = std::fread(block.data(), 1, block.size(), file.get());
         if (!bytes) {
             break;
         }
-        status = mbedtls_sha256_update(&state, block.data(), bytes);
+        hash.add(block.data(), bytes);
     }
-    std::array<unsigned char, 32> digest{};
-    const bool valid = status == 0 && !std::ferror(file.get()) &&
-                       mbedtls_sha256_finish(&state, digest.data()) == 0;
-    mbedtls_sha256_free(&state);
-    if (!valid) {
-        return false;
-    }
+    return !std::ferror(file.get()) && expected == hash.hex().data();
+}
 
-    char hex[65]{};
-    for (size_t i = 0; i < digest.size(); ++i) {
-        std::snprintf(hex + i * 2, 3, "%02x", static_cast<unsigned>(digest[i]));
+bool verifyInputs() {
+    for (const auto& file : ModelHashes) {
+        if (!verifyFile(file.path, file.sha256)) {
+            std::printf("BB_CI32_INPUT_MISMATCH %s\n", file.path);
+            return false;
+        }
     }
-    return expected == hex;
+    Sha256 hash;
+    for (const auto& item : Cases) {
+        const std::string_view name(item.name);
+        const std::string_view expected(item.expected);
+        hash.addBlock(name.data(), name.size());
+        hash.addBlock(item.samples.data(), item.samples.size_bytes());
+        hash.addBlock(expected.data(), expected.size());
+    }
+    const auto grammar = hashText(Grammar);
+    const auto cases = hash.hex();
+    std::printf("BB_CI32_INPUT_SHA %s %s\n", grammar.data(), cases.data());
+    return std::string_view(grammar.data()) == GrammarSha && std::string_view(cases.data()) == CasesSha;
 }
 
 void reportHeap(const char* stage) {
@@ -76,13 +127,16 @@ extern "C" void* bb_clock_realloc(void* pointer, size_t bytes) {
 }
 
 extern "C" void app_main() {
+    reportHeap("boot");
+    const auto beforeMount = esp_timer_get_time();
     const char* path = EsMx::Pilot::mountClockModel();
-    if (!path || !verifyFile("/bbclock/means", MeansSha) ||
-        !verifyFile("/bbclock/variances", VariancesSha) ||
-        !verifyFile("/bbclock/clock.dict", DictionarySha)) {
+    std::printf("BB_CI32_MOUNT %lld\n", static_cast<long long>(esp_timer_get_time() - beforeMount));
+    const auto beforeVerify = esp_timer_get_time();
+    if (!path || !verifyInputs()) {
         std::puts("BB_CI32_FAIL model");
         return;
     }
+    std::printf("BB_CI32_VERIFY %lld\n", static_cast<long long>(esp_timer_get_time() - beforeVerify));
     std::puts("BB_CI32_MODEL_OK");
     reportHeap("before");
 
@@ -126,11 +180,17 @@ extern "C" void app_main() {
             std::puts("BB_CI32_FAIL decode");
             return;
         }
-        const bool equal = std::string_view(hypothesis ? hypothesis : "") == item.expected;
+        const std::string_view observed(hypothesis ? hypothesis : "");
+        const bool equal = observed == item.expected;
         disagreements += !equal;
         ++completed;
         std::printf("BB_CI32_CASE %s %zu %d %lld %u\n", item.name, item.samples.size(),
                     ps_get_n_frames(decoder.get()), static_cast<long long>(elapsed), static_cast<unsigned>(equal));
+        if (!equal) {
+            // Use digests so the emulation log can be shared without the transcript.
+            std::printf("BB_CI32_DIFFERENCE %s %s %s\n", item.name, hashText(observed).data(),
+                        hashText(item.expected).data());
+        }
     }
     reportHeap("after");
     std::printf("BB_CI32_STACK_FREE %u\n", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
