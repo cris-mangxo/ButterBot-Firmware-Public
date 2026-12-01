@@ -129,7 +129,14 @@ def read_panel(args):
         pcm_hash = sha256(pcm).hexdigest()
         require(pcm_hash not in pcm_hashes, "duplicate PCM recording")
         pcm_hashes.add(pcm_hash)
-        panel.append((role, expected, pcm))
+        interval = row.get("required_retained_samples")
+        if "required_retained_samples" in row:
+            require(isinstance(interval, list) and len(interval) == 2 and
+                    all(type(boundary) is int for boundary in interval) and
+                    0 <= interval[0] < interval[1] <= sample_count and
+                    any(pcm[2 * interval[0]:2 * interval[1]]),
+                    "invalid required retained interval")
+        panel.append((role, expected, pcm, interval))
     return spec, programs, env, panel
 
 
@@ -180,7 +187,32 @@ def episode_view(programs, env, expected, pcm, aac):
     return {**reduced, "status": "verified", "routine_ticks": 1, "aac_sha256": digest(aac)}
 
 
-def retained_view(programs, env, expected, pcm, aac):
+def retains_interval(pcm, retained, begin, end):
+    """Prove coverage by a unique sample-aligned placement of the retained PCM."""
+    samples = memoryview(retained).cast("h")
+    first = next((index for index, sample in enumerate(samples) if sample), None)
+    if first is None:
+        return False
+    tail = next(index for index, sample in enumerate(reversed(samples)) if sample)
+    core = retained[2 * first:2 * (len(samples) - tail)]
+
+    # The capture replays a contiguous slice and can append digital silence.
+    # Match its full overlap with the original, even in the leading quiet edge.
+    offset = None
+    position = pcm.find(core)
+    while position >= 0:
+        start = position - 2 * first
+        if position % 2 == 0 and start >= 0:
+            overlap = min(len(retained), len(pcm) - start)
+            if pcm[start:start + overlap] == retained[:overlap]:
+                if offset is not None:
+                    return False
+                offset = start // 2
+        position = pcm.find(core, position + 1)
+    return offset is not None and offset <= begin and end <= offset + len(samples)
+
+
+def retained_view(programs, env, expected, pcm, aac, interval=None):
     capture = invoke(programs["capture"], ("--nominal-hangover",), pcm, env)
     require(capture.returncode == 0, "capture did not return its disposition")
     result = json.loads(capture.stdout)
@@ -200,6 +232,11 @@ def retained_view(programs, env, expected, pcm, aac):
             "invalid retained PCM")
     replay = episode_view(programs, env, expected, data, aac)
     require(replay["observed"] == observation, "retained replay and capture intent differ")
+    if interval is not None:
+        covered = retains_interval(pcm, data, *interval)
+        replay["required_retained_interval"] = "verified" if covered else "unconfirmed"
+        if not covered and replay["status"] == "verified":
+            replay["status"] = "capture_inconclusive"
     return replay
 
 
@@ -216,12 +253,12 @@ def main():
         spec, programs, env, panel = read_panel(args)
         rows = []
         with tempfile.TemporaryDirectory() as scratch:
-            for number, (role, expected, pcm) in enumerate(panel, 1):
+            for number, (role, expected, pcm, interval) in enumerate(panel, 1):
                 stem = Path(scratch) / str(number)
                 rows.append({"episode": number, "role_declared": role, "expected": expected,
                              "raw": episode_view(programs, env, expected, pcm, stem.with_suffix(".raw.aac")),
                              "retained": retained_view(programs, env, expected, pcm,
-                                                       stem.with_suffix(".retained.aac"))})
+                                                       stem.with_suffix(".retained.aac"), interval)})
         verify_programs(programs, spec["artifact_sha256"])
     except (OSError, ValueError, KeyError, TypeError, EOFError, wave.Error, subprocess.TimeoutExpired) as error:
         # Do not publish paths, transcript data or text received from subprocesses.

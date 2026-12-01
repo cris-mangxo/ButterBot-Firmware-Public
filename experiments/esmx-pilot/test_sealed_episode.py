@@ -2,6 +2,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+from struct import pack
 import subprocess
 import sys
 import tempfile
@@ -45,8 +46,9 @@ class SealedEpisodeTests(unittest.TestCase):
 
     def test_wav_bytes_are_pinned_before_subprocesses(self):
         self.seal()
-        _, _, _, [(role, label, pcm)] = harness.read_panel(self.args)
+        _, _, _, [(role, label, pcm, interval)] = harness.read_panel(self.args)
         self.assertEqual((role, label, len(pcm)), ("heldout", 5, 9600))
+        self.assertIsNone(interval)
         with self.wav.open("ab") as stream:
             stream.write(b"changed")
         with patch.object(harness, "invoke") as subprocesses:
@@ -96,6 +98,54 @@ class SealedEpisodeTests(unittest.TestCase):
             report = harness.episode_view(programs, {}, 0, b"\x00\x00" * 4800, self.root / "out.aac")
         self.assertEqual(report["status"], "invalid_audio")
         self.assertEqual([call.args[1] for call in child.call_args_list], [(), ("--decision",)])
+
+    def test_manifest_validates_required_sample_boundaries(self):
+        for interval in (None, [True, 10], [10, 10], [10, 4801], [10, 23, 24]):
+            with self.subTest(interval=interval):
+                self.case["required_retained_samples"] = interval
+                self.seal()
+                with self.assertRaisesRegex(harness.PanelError, "^invalid required retained interval$"):
+                    harness.read_panel(self.args)
+        self.case["required_retained_samples"] = [0, 4800]
+        self.seal()
+        self.assertEqual(harness.read_panel(self.args)[3][0][3], [0, 4800])
+
+    def test_retained_overlap_must_cover_annotation_in_unique_sample_alignment(self):
+        pcm = pack("<7h", 81, 0, 0, 1024, -900, 0, 54)
+        self.assertTrue(harness.retains_interval(pcm, pcm[2:] + bytes(6), 2, 7))
+        self.assertFalse(harness.retains_interval(pcm, pcm[6:10], 3, 7))
+        self.assertFalse(harness.retains_interval(pcm, pcm[2:10] + bytes(4), 3, 5))
+        self.assertFalse(harness.retains_interval(pcm, pcm[5:9], 2, 3))
+        self.assertFalse(harness.retains_interval(pcm + pcm, pcm[6:10], 3, 5))
+        self.assertFalse(harness.retains_interval(pcm, bytes(8), 3, 5))
+
+    def test_retained_prefix_abstention_with_missing_media_is_inconclusive(self):
+        pcm = pack("<4800h", *range(4800))
+        result = {"reason": "classified", "observed": 0, "route": "none", "voiced_frames": 18,
+                  "input_samples": 4800, "input_samples_sent": 4800}
+        responses = [subprocess.CompletedProcess([], 0, data, b"")
+                     for data in (json.dumps(result).encode(), pcm[:9000])]
+        original_report = {"status": "verified", "observed": 0, "routine_ticks": 0}
+        with patch.object(harness, "invoke", side_effect=responses), \
+                patch.object(harness, "episode_view", return_value=original_report):
+            report = harness.retained_view({"capture": self.args.capture}, {}, 0,
+                                          pcm, self.root / "out.aac", [4495, 4700])
+        self.assertEqual(report, {"status": "capture_inconclusive", "observed": 0,
+                                  "routine_ticks": 0, "required_retained_interval": "unconfirmed"})
+
+    def test_missing_media_does_not_hide_a_wrong_intent(self):
+        pcm = pack("<4800h", *range(4800))
+        result = {"reason": "classified", "observed": 6, "route": harness.DISPATCH[6],
+                  "voiced_frames": 18, "input_samples": 4800, "input_samples_sent": 4800}
+        responses = [subprocess.CompletedProcess([], 0, data, b"")
+                     for data in (json.dumps(result).encode(), pcm[:9000])]
+        original_report = {"status": "intent_mismatch", "observed": 6, "routine_ticks": 0}
+        with patch.object(harness, "invoke", side_effect=responses), \
+                patch.object(harness, "episode_view", return_value=original_report):
+            report = harness.retained_view({"capture": self.args.capture}, {}, 0,
+                                          pcm, self.root / "out.aac", [4495, 4700])
+        self.assertEqual(report, {"status": "intent_mismatch", "observed": 6,
+                                  "routine_ticks": 0, "required_retained_interval": "unconfirmed"})
 
 
 if __name__ == "__main__":
