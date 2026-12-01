@@ -56,7 +56,7 @@ RecognitionDecision recognizeTurn(std::span<const int16_t> pcm, bool* orderedRes
 		}
 		return {dice.intent, TurnDisposition::Accepted};
 	}
-	if(verified == Intent::Unknown && baseline != Intent::Unknown){
+	if(dice.rejection == DiceRejection::None && verified == Intent::Unknown && baseline != Intent::Unknown){
 		switch(baseline){
 			case Intent::Fact: return {Intent::Unknown, TurnDisposition::FactVeto};
 			case Intent::Dice6: return {Intent::Unknown, TurnDisposition::UnconfirmedDice};
@@ -105,9 +105,13 @@ bool hasAmbiguousDiceFollowUp(std::span<const int16_t> pcm){
 }
 
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
-bool confirmsButterRequest(std::span<const int16_t> pcm){
-    return recognizesAcousticButter(pcm) &&
-           confirmsButterPhonemes(measureButterPhonemes(frontend, words, pcm));
+bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCourtesy = true){
+    const auto request = acousticButterPhonemeInput(pcm, allowSeparatedCourtesy);
+    if(request.empty() || !confirmsButterPhonemes(measureButterPhonemes(frontend, words, request))){
+        return false;
+    }
+    // Recover intent from the request prefix, but evaluate negation over all speech.
+    return request.size() == pcm.size() || butterPhonemesAllowRequest(measureButterPhonemes(frontend, words, pcm));
 }
 #endif
 
@@ -119,6 +123,16 @@ RecognitionDecision recognizeDetailed(std::span<const int16_t> pcm){
 	const auto decision = recognizeTurn(pcm, &orderedRescue);
 #else
 	const auto decision = recognizeTurn(pcm);
+#endif
+#if defined(BB_ESMX_D6_DIRECT_HOST) && defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)
+	// A compact D6 proposal can miss the phrase bank. Require the same complete
+	// finite-verb request used by direct D6, before any witness failure can
+	// produce UnconfirmedDice. Explicit vetoes never enter this route.
+	if(decision.disposition == TurnDisposition::UnconfirmedDice && confirmsCompleteDiceRequest(pcm)){
+		return hasAmbiguousDiceFollowUp(pcm)
+		       ? RecognitionDecision{Kws::Intent::Unknown, TurnDisposition::DiceFollowUp}
+		       : RecognitionDecision{Kws::Intent::Dice6, TurnDisposition::Accepted};
+	}
 #endif
 	if(decision.intent == Kws::Intent::Dice6 && hasAmbiguousDiceFollowUp(pcm)){
 		return {Kws::Intent::Unknown, TurnDisposition::DiceFollowUp};
@@ -159,7 +173,7 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
     (!defined(ESP_PLATFORM) || defined(BB_ESMX_BUTTER_BENCHMARK) || defined(BB_ESMX_BUTTER_APP_EXPERIMENT))
 	// Only this experimental Butter route may evaluate the weak D6 conflict.
 	if(decision.intent == Kws::Intent::Unknown && decision.disposition == TurnDisposition::DiceNegationConflict &&
-	   confirmsButterRequest(pcm)){
+	   confirmsButterRequest(pcm, false)){
 		return Kws::Intent::Butter;
 	}
 #endif

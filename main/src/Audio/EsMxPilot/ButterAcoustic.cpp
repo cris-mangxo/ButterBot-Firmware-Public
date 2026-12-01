@@ -67,6 +67,8 @@ constexpr int UtteranceTail = 24;
 constexpr int ContrastPerFrame = 3;
 constexpr int CancellationMinimum = -1900;
 constexpr int CancellationLead = 2;
+constexpr int CourtesyPause = 12;
+constexpr int CourtesyTail = 6;
 constexpr uint64_t FloorEnergy = uint64_t(FrameSamples) * 180 * 180;
 
 bool startsPhrase(std::string_view text, std::string_view prefix){
@@ -120,7 +122,7 @@ bool butterOpposesRequest(std::string_view text){
     return (locative.size() != before.size() && startsOne(locative, LocationVerb)) ||
            startsOne(before, Negative) || startsOne(before, Recipe) || startsOne(before, Query) ||
            (std::find(Demonstrative.begin(), Demonstrative.end(), before) != Demonstrative.end() &&
-              startsOne(after, Description)) || startsOne(after, OpposingSuffix);
+              startsOne(after, Description)) || startsOne(stripOne(after, Courtesy), OpposingSuffix);
 }
 
 bool admitsTerminalNoSupportCheck(std::string_view hypothesis){
@@ -257,13 +259,12 @@ bool qualifiesAsObject(const ButterHit& hit){
            hit.segment.start >= 0 && length >= ObjectMinFrames && length <= ObjectMaxFrames;
 }
 
-bool matchesObject(const ButterHit& hit, const ButterEvidence& evidence){
+bool matchesObject(const ButterHit& hit, const ButterEvidence& evidence, int spokenEnd){
     if(!qualifiesAsObject(hit)){
         return false;
     }
     const int start = hit.type == ButterTerm::ArticleObject ? evidence.affirmArticle.start
                                                            : evidence.affirmObject.start;
-    const int spokenEnd = std::min(evidence.affirmObject.end, evidence.lastSpeech);
     return start >= 0 && std::abs(start - hit.segment.start) <= BoundarySlack &&
            std::abs(spokenEnd - hit.segment.end) <= BoundarySlack;
 }
@@ -281,7 +282,10 @@ void recordAffirmative(ps_decoder_t* decoder, ButterEvidence& evidence){
     }
 
     ButterSegment lastArticle;
+    ButterSegment courtesyStart;
     int objects = 0;
+    const bool shortCourtesy = endsPhrase(hypothesis, "porfa");
+    const bool longCourtesy = endsPhrase(hypothesis, "por favor");
     for(auto* segment = ps_seg_iter(decoder); segment; segment = ps_seg_next(segment)){
         const std::string_view word = ps_seg_word(segment);
         if(word == "la"){
@@ -293,12 +297,61 @@ void recordAffirmative(ps_decoder_t* decoder, ButterEvidence& evidence){
             if(lastArticle.start >= 0 && gap >= 0 && gap <= ArticleGap){
                 evidence.affirmArticle = lastArticle;
             }
+        }else if(shortCourtesy && word == "porfa"){
+            evidence.affirmCourtesy = segmentInfo(decoder, segment);
+        }else if(longCourtesy && word == "por"){
+            courtesyStart = segmentInfo(decoder, segment);
+        }else if(longCourtesy && word == "favor" && courtesyStart.start >= 0){
+            evidence.affirmCourtesy = segmentInfo(decoder, segment);
+            evidence.affirmCourtesy.start = courtesyStart.start;
         }
     }
     evidence.affirmative = objects == 1;
     evidence.affirmScore = calibratedScore(decoder, score);
 }
 
+}
+
+void locateButterCourtesyPause(std::span<const int16_t> pcm, ButterEvidence& evidence){
+    const auto courtesy = evidence.affirmCourtesy;
+    const int objectEnd = evidence.affirmObject.end;
+    if(evidence.affirmObject.start < 0 || objectEnd < evidence.affirmObject.start ||
+       courtesy.start <= objectEnd || courtesy.end < courtesy.start ||
+       evidence.lastSpeech < courtesy.start || evidence.lastSpeech - courtesy.end > CourtesyTail ||
+       static_cast<size_t>(evidence.lastSpeech) >= (pcm.size() + FrameSamples - 1) / FrameSamples){
+        return;
+    }
+
+    int supported = 0;
+    for(int frame = courtesy.start; frame <= std::min(courtesy.end, evidence.lastSpeech); ++frame){
+        supported += voicedFrame(pcm, static_cast<size_t>(frame));
+    }
+    if(2 * supported < courtesy.end - courtesy.start + 1){
+        return;
+    }
+
+    // The FSG object boundary can fall deep inside the pause. Find the
+    // real speech boundary in PCM and require the spotter to agree with it.
+    const int earliestPauseEnd = std::max(objectEnd - BoundarySlack, courtesy.start - BoundarySlack);
+    int pauseEnd = courtesy.start;
+    while(pauseEnd > earliestPauseEnd && voicedFrame(pcm, static_cast<size_t>(pauseEnd))){
+        --pauseEnd;
+    }
+    if(voicedFrame(pcm, static_cast<size_t>(pauseEnd))){
+        return;
+    }
+    const int earliestSpeechEnd = evidence.affirmObject.start + ObjectMinFrames - 1;
+    int speechEnd = pauseEnd;
+    while(speechEnd > earliestSpeechEnd && !voicedFrame(pcm, static_cast<size_t>(speechEnd))){
+        --speechEnd;
+    }
+    if(pauseEnd - speechEnd < CourtesyPause || speechEnd - objectEnd > BoundarySlack ||
+       !voicedFrame(pcm, static_cast<size_t>(speechEnd))){
+        return;
+    }
+
+    evidence.speechEndBeforeCourtesy = speechEnd;
+    evidence.courtesyPrefixSamples = static_cast<size_t>(speechEnd + (pauseEnd - speechEnd) / 2) * FrameSamples;
 }
 
 bool installButterAcousticSearches(ps_decoder_t* decoder, const char* keywords){
@@ -376,6 +429,9 @@ ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
     }
     result.ranFsg = true;
     recordAffirmative(decoder, result);
+    if(result.affirmative && result.lastSpeech - result.affirmObject.end > UtteranceTail){
+        locateButterCourtesyPause(pcm, result);
+    }
     if(!decodeFsg(OpposeSearch)){
         return result;
     }
@@ -395,8 +451,17 @@ bool acceptsAcousticButter(const ButterEvidence& evidence){
        evidence.hitCount > evidence.hits.size() || evidence.affirmObject.start < 0){
         return false;
     }
-    const int spokenEnd = std::min(evidence.affirmObject.end, evidence.lastSpeech);
-    if(spokenEnd < evidence.affirmObject.start || evidence.lastSpeech - spokenEnd > UtteranceTail){
+    const bool separatedCourtesy = evidence.courtesyPrefixSamples != 0;
+    if(separatedCourtesy &&
+       (evidence.affirmCourtesy.start <= evidence.affirmObject.end ||
+        evidence.affirmCourtesy.end < evidence.affirmCourtesy.start ||
+        evidence.courtesyPrefixSamples > static_cast<size_t>(evidence.affirmCourtesy.start) * FrameSamples)){
+        return false;
+    }
+    const int spokenEnd = separatedCourtesy ? evidence.speechEndBeforeCourtesy
+                                           : std::min(evidence.affirmObject.end, evidence.lastSpeech);
+    if(spokenEnd < evidence.affirmObject.start ||
+       (evidence.lastSpeech - spokenEnd > UtteranceTail && evidence.courtesyPrefixSamples == 0)){
         return false;
     }
     if(evidence.opposing &&
@@ -408,11 +473,22 @@ bool acceptsAcousticButter(const ButterEvidence& evidence){
                return hit.type == ButterTerm::Opposition && hit.segment.score >= CancellationMinimum &&
                       hit.segment.end >= spokenEnd - CancellationLead;
            }) &&
-           std::any_of(hits.begin(), hits.end(), [&](const ButterHit& hit){ return matchesObject(hit, evidence); });
+           std::any_of(hits.begin(), hits.end(), [&](const ButterHit& hit){ return matchesObject(hit, evidence, spokenEnd); });
+}
+
+std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm, bool allowSeparatedCourtesy){
+    if(!ButterModelAssets::ValidationEnabled){
+        return {};
+    }
+    const auto evidence = measureAcousticButter(pcm);
+    if(!acceptsAcousticButter(evidence) || (evidence.courtesyPrefixSamples && !allowSeparatedCourtesy)){
+        return {};
+    }
+    return evidence.courtesyPrefixSamples ? pcm.first(evidence.courtesyPrefixSamples) : pcm;
 }
 
 bool recognizesAcousticButter(std::span<const int16_t> pcm){
-    return ButterModelAssets::ValidationEnabled && acceptsAcousticButter(measureAcousticButter(pcm));
+    return !acousticButterPhonemeInput(pcm).empty();
 }
 
 }

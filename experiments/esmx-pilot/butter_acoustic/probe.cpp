@@ -33,6 +33,8 @@ int main(){
               << ",\"object\":[" << butter.affirmObject.start << ',' << butter.affirmObject.end
               << "],\"accepted\":" << Pilot::acceptsAcousticButter(butter)
               << ",\"article\":[" << butter.affirmArticle.start << ',' << butter.affirmArticle.end << ']'
+              << ",\"courtesy\":[" << butter.affirmCourtesy.start << ',' << butter.affirmCourtesy.end << ']'
+              << ",\"courtesy_prefix_samples\":" << butter.courtesyPrefixSamples
               << ",\"ran_fsg\":" << butter.ranFsg
               << ",\"unsupported_terminal_no\":" << butter.unsupportedTerminalNo
               << ",\"terminal_no\":[" << butter.terminalNo.start << ',' << butter.terminalNo.end << ']'

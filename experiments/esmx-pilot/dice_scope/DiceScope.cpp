@@ -239,7 +239,8 @@ bool confirmsDiceRescueWitness(std::span<const int16_t> pcm) {
 }
 #endif
 
-bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb) {
+namespace {
+bool checkDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb, int maxEndGap) {
     auto* decoder = sharedAcousticDecoder();
     const auto speech = voicedSpan(pcm);
     if (!speech || !decodeAcoustic(decoder, Spot, pcm)) return false;
@@ -252,7 +253,7 @@ bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb) {
     }
 #endif
     if (!body || body->score < BodyFloor || gapBefore(*body, *speech) > MaxStartGap ||
-        gapAfter(*body, *speech) > MaxEndGap) return false;
+        gapAfter(*body, *speech) > maxEndGap) return false;
     if (requireFiniteVerb) {
         // Infinitives in the closed order list can occur in explanations.
         const auto text = body->phrase->text;
@@ -271,5 +272,19 @@ bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb) {
     return !veto(decoder, pcm.first(stop * Frame), speech->first < stop, true) &&
            !veto(decoder, pcm.subspan(begin * Frame), speech->last > body->end + 4, false);
 }
+}
+
+bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb) {
+    return checkDiceScope(pcm, requireFiniteVerb, MaxEndGap);
+}
+
+#if defined(BB_ESMX_D6_DIRECT_HOST) && !defined(ESP_PLATFORM)
+bool confirmsCompleteDiceRequest(std::span<const int16_t> pcm) {
+    // A compact proposal with a failed phrase check must end at the spotted command.
+    constexpr int CompleteRequestEndGap = 8;
+    return checkDiceScope(pcm, true, CompleteRequestEndGap);
+}
+#endif
+
 }
 #endif

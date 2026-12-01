@@ -213,8 +213,12 @@ ButterPhonemeEvidence measureButterPhonemes(bb::asr::LogMel& frontend, Kws::Word
     return {butter / sum, (butter - other) / sum, output.negation, true};
 }
 
+bool butterPhonemesAllowRequest(const ButterPhonemeEvidence& head){
+    return head.valid && head.negation < -0.5f;
+}
+
 bool confirmsButterPhonemes(const ButterPhonemeEvidence& head){
-    return head.valid && head.posterior >= 0.80 && head.margin >= 0.30 && head.negation < -0.5f;
+    return butterPhonemesAllowRequest(head) && head.posterior >= 0.80 && head.margin >= 0.30;
 }
 #endif
 

@@ -25,6 +25,7 @@ struct ButterPhonemeEvidence {
 
 ButterPhonemeEvidence measureButterPhonemes(bb::asr::LogMel& frontend, Kws::WordFeatures& words,
                                           std::span<const int16_t> pcm);
+bool butterPhonemesAllowRequest(const ButterPhonemeEvidence& head);
 bool confirmsButterPhonemes(const ButterPhonemeEvidence& head);
 #endif
 

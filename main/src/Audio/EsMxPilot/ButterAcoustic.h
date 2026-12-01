@@ -35,6 +35,9 @@ struct ButterEvidence {
     bool ranFsg = false;
     bool unsupportedTerminalNo = false;
     ButterSegment terminalNo;
+    ButterSegment affirmCourtesy;
+    int speechEndBeforeCourtesy = -1;
+    std::size_t courtesyPrefixSamples = 0;
 };
 
 #ifdef BB_ESMX_BUTTER_CEPSTRA
@@ -46,7 +49,10 @@ ButterCepstraStatus butterCepstraStatus();
 bool butterOpposesRequest(std::string_view hypothesis);
 bool admitsTerminalNoSupportCheck(std::string_view hypothesis);
 ButterEvidence measureAcousticButter(std::span<const int16_t> pcm);
+void locateButterCourtesyPause(std::span<const int16_t> pcm, ButterEvidence& evidence);
 bool acceptsAcousticButter(const ButterEvidence& evidence);
+std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm,
+                                                   bool allowSeparatedCourtesy = true);
 bool recognizesAcousticButter(std::span<const int16_t> pcm);
 
 }
