@@ -104,17 +104,19 @@ Decoder createDecoder() {
 #if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
     const std::string diceKeywords = std::string(root) + "/dice-scope.kws";
     // An unavailable optional D6 pack leaves the existing decoder usable.
-#ifdef BB_ESMX_D6_SCOPE_BENCH
-    diceScopeInstalled = installDiceScopeSearches(decoder.get(), diceKeywords.c_str());
-#else
-#ifdef BB_ESMX_D6_RESCUE_WITNESS_HOST
+    const bool scopeReady = installDiceScopeSearches(decoder.get(), diceKeywords.c_str());
+#ifdef BB_ESMX_D6_WITNESS_ENABLED
     const std::string witnessPath = std::string(root) + "/dice-rescue-witness.kws";
-    const bool witnessReady = installDiceScopeSearches(decoder.get(), diceKeywords.c_str()) &&
-                              installDiceRescueWitness(decoder.get(), witnessPath.c_str());
-    std::fprintf(stderr, "BB_D6_RESCUE_WITNESS installed=%d\n", static_cast<int>(witnessReady));
+    const bool ready = scopeReady && installDiceRescueWitness(decoder.get(), witnessPath.c_str());
 #else
-    installDiceScopeSearches(decoder.get(), diceKeywords.c_str());
+    const bool ready = scopeReady;
 #endif
+#ifdef BB_ESMX_D6_SCOPE_BENCH
+    diceScopeInstalled = ready;
+#elif defined(BB_ESMX_D6_WITNESS_ENABLED)
+    std::fprintf(stderr, "BB_D6_RESCUE_WITNESS installed=%d\n", static_cast<int>(ready));
+#else
+    (void)ready;
 #endif
 #endif
     return decoder;

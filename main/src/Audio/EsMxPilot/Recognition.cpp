@@ -118,13 +118,13 @@ bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCour
 }
 
 RecognitionDecision recognizeDetailed(std::span<const int16_t> pcm){
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)
+#ifdef BB_ESMX_D6_WITNESS_ENABLED
 	bool orderedRescue = false;
 	const auto decision = recognizeTurn(pcm, &orderedRescue);
 #else
 	const auto decision = recognizeTurn(pcm);
 #endif
-#if defined(BB_ESMX_D6_DIRECT_HOST) && defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)
+#ifdef BB_ESMX_D6_DIRECT_ENABLED
 	// A compact D6 proposal can miss the phrase bank. Require the same complete
 	// finite-verb request used by direct D6, before any witness failure can
 	// produce UnconfirmedDice. Explicit vetoes never enter this route.
@@ -137,7 +137,7 @@ RecognitionDecision recognizeDetailed(std::span<const int16_t> pcm){
 	if(decision.intent == Kws::Intent::Dice6 && hasAmbiguousDiceFollowUp(pcm)){
 		return {Kws::Intent::Unknown, TurnDisposition::DiceFollowUp};
 	}
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)
+#ifdef BB_ESMX_D6_WITNESS_ENABLED
 	if(orderedRescue && !confirmsDiceRescueWitness(pcm)){
 		return {Kws::Intent::Unknown, TurnDisposition::UnconfirmedDice};
 	}
@@ -160,7 +160,7 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 			return Kws::Intent::Butter;
 		}
 #endif
-#if defined(BB_ESMX_D6_DIRECT_HOST) && defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)
+#ifdef BB_ESMX_D6_DIRECT_ENABLED
 		if(phoneme == Kws::Intent::Unknown &&
 		   confirmsDiceScope(pcm, true) && !hasAmbiguousDiceFollowUp(pcm)){
 			return Kws::Intent::Dice6;

@@ -98,3 +98,48 @@ Chiste y los vetos D6 y de Dato curioso. El plazo se aplica a cada
 turno, con el calentamiento registrado aparte. Estas opciones solo se
 compilan en el arnés aislado. El resultado describe QEMU y requiere
 sus propias comprobaciones con los servicios reales del robot.
+
+## Repetición de la corrección de Mantequilla y D6
+
+Conserva las opciones del banco conjunto y añade `BB_ESMX_D6_FULL_BENCH=ON`.
+Esta opción activa el D6 directo, la confirmación estricta de un D6 que
+falló el banco de frases y el testigo de rescate. El arnés verifica las
+huellas de ambos KWS desde CMake y exige que los dos se instalen al
+calentar. Las opciones nuevas se definen solo en el proyecto aislado.
+
+Con Python 3.10 o posterior, `sealed_replay_cases.py` toma directorios locales con
+`panel.local.json`, `receipt.local.json` y los WAV sellados por el
+verificador de Mac. Coteja las huellas, reproduce la retención de
+PCM, comprueba la cobertura de la retractación y genera `ClockTargetCases.h`,
+`cases.local.json` y las huellas de cada PCM en `pcm.local.json`. Congela las
+etiquetas antes de ejecutar el reconocedor de escritorio.
+
+```bash
+python3 experiments/esmx-pilot/clock_target/sealed_replay_cases.py \
+  --host-source-sha "$host_sha" --recognizer "$recognizer" --capture "$capture" \
+  --model "$model" --panel hist "$historical_panel" --panel new "$new_panel" \
+  --output "$fixtures"
+```
+
+Mantén los manifiestos, la compilación y la imagen fuera del repositorio.
+La imagen contiene las grabaciones en PCM.
+
+Para un panel grande, selecciona `CONFIG_PARTITION_TABLE_CUSTOM=y` y
+`CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-replay.csv"` en el
+SDK del arnés. La partición de 3 MiB aloja las muestras del banco en
+la imagen de 4 MiB de QEMU. El tamaño del arnés con muestras se registra
+por separado del tamaño del firmware del robot.
+
+Genera la imagen como en el banco conjunto y repítela en directorios
+de salida nuevos. El comando conserva el registro local y emite un
+recibo de decisiones, tiempos y memoria. Los tiempos corresponden a
+`recognize()` sobre el PCM. La comprobación posterior de la disposición
+corre fuera del intervalo medido. La opción D6 completa registra además
+el mínimo de memoria interna y PSRAM libre durante cada inferencia.
+Los tiempos con el reloj de QEMU dependen del host. El presupuesto del
+arnés es una observación de esa corrida, previa a una medición física.
+
+```bash
+python3 experiments/esmx-pilot/clock_target/run_replay.py \
+  --qemu "$qemu" --image "$image" --cases "$cases" --output "$run_dir" --full-profile
+```

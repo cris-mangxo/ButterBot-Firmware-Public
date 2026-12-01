@@ -56,6 +56,9 @@ static_assert(sizeof(VariancesQ8) == sizeof(MeansQ8));
 constexpr Asset Files[]{
 #if defined(BB_ESMX_D6_SCOPE_BENCH) && !defined(BB_ESMX_D6_BENCH_OMIT_KWS)
     {"/dice-scope.kws", DiceScopeAssets::KeywordFile, {}},
+#ifdef BB_ESMX_D6_FULL_BENCH
+    {"/dice-rescue-witness.kws", DiceScopeAssets::RescueWitnessFile, {}},
+#endif
 #endif
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
     {"/butter-clock.dict", ButterModelAssets::Dictionary, {}},

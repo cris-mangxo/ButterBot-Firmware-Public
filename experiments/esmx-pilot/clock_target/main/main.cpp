@@ -9,6 +9,7 @@
 extern "C" int bb_fsg_opposing_pool_active(const ps_decoder_t*);
 #endif
 #include "ClockTargetCases.h"
+#include "esp_err.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -121,6 +122,11 @@ extern "C" void app_main() {
         return;
     }
 #endif
+
+#if defined(BB_ESMX_BUTTER_ACOUSTIC) || defined(BB_ESMX_D6_SCOPE_BENCH)
+    constexpr int64_t InferenceWindowUs = 3'000'000;
+    std::printf("BB_PILOT_INFERENCE_WINDOW_US %lld\n", static_cast<long long>(InferenceWindowUs));
+#endif
     bool ok = true;
 #ifdef BB_ESMX_D6_SCOPE_BENCH
     const bool d6Installed = isDiceScopeInstalledInBench();
@@ -139,9 +145,18 @@ extern "C" void app_main() {
 #ifdef BB_ESMX_BUTTER_CEPSTRA
         resetButterCepstraStatus();
 #endif
+#ifdef BB_ESMX_D6_FULL_BENCH
+        ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
+#endif
         const auto elapsedStart = esp_timer_get_time();
         const auto recognized = static_cast<unsigned>(recognize(item.samples));
         const auto elapsed = esp_timer_get_time() - elapsedStart;
+#ifdef BB_ESMX_D6_FULL_BENCH
+        const auto minimumInternal = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        const auto minimumPsram = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+        ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());
+        std::printf("BB_PILOT_CASE_HEAP %s %zu %zu\n", item.name, minimumInternal, minimumPsram);
+#endif
 #ifdef BB_ESMX_BUTTER_CEPSTRA
         const auto cepstra = butterCepstraStatus();
         const bool usedCepstra = cepstra == ButterCepstraStatus::Used;
@@ -153,7 +168,6 @@ extern "C" void app_main() {
         const bool expected = recognized == item.intent && upstream == item.upstream;
         ok &= expected;
 #if defined(BB_ESMX_BUTTER_ACOUSTIC) || defined(BB_ESMX_D6_SCOPE_BENCH)
-        constexpr int64_t InferenceWindowUs = 3'000'000;
         const bool withinBudget = elapsed <= InferenceWindowUs;
         ok &= withinBudget;
 #ifdef BB_ESMX_BUTTER_ACOUSTIC

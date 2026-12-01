@@ -15,10 +15,12 @@ namespace EsMx::Pilot {
 
 bool installDiceScopeSearches(ps_decoder_t* decoder, const char* keywords);
 bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb = false);
-#if defined(BB_ESMX_D6_DIRECT_HOST) && !defined(ESP_PLATFORM)
+#if (defined(BB_ESMX_D6_DIRECT_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_FULL_BENCH)
+#define BB_ESMX_D6_DIRECT_ENABLED
 bool confirmsCompleteDiceRequest(std::span<const int16_t> pcm);
 #endif
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && !defined(ESP_PLATFORM)
+#if (defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_FULL_BENCH)
+#define BB_ESMX_D6_WITNESS_ENABLED
 bool installDiceRescueWitness(ps_decoder_t* decoder, const char* keywords);
 bool confirmsDiceRescueWitness(std::span<const int16_t> pcm);
 #endif

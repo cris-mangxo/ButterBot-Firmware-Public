@@ -6,13 +6,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#ifdef BB_ESMX_D6_SCOPE_TRACE
 #include <cstdio>
-#endif
 #include <cstdlib>
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && !defined(ESP_PLATFORM)
-#include <fstream>
-#endif
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -29,7 +24,7 @@ constexpr int MaxStartGap = 24;
 constexpr int MaxEndGap = 56;
 constexpr int MentionFloor = -1900;
 constexpr double VetoMargin = -1.0;
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && !defined(ESP_PLATFORM)
+#if defined(BB_ESMX_D6_WITNESS_ENABLED)
 constexpr char RescueWitness[] = "r43_d6_mention";
 constexpr size_t RescueWitnessBytes = 125;
 constexpr uint64_t RescueWitnessFnv1a = 0x93824b7100b50201;
@@ -200,7 +195,7 @@ bool installDiceScopeSearches(ps_decoder_t* decoder, const char* keywords) {
     return ps_add_kws(decoder, Spot, keywords) == 0;
 }
 
-#if defined(BB_ESMX_D6_RESCUE_WITNESS_HOST) && !defined(ESP_PLATFORM)
+#if defined(BB_ESMX_D6_WITNESS_ENABLED)
 bool installDiceRescueWitness(ps_decoder_t* decoder, const char* keywords) {
     struct stat info{};
     if (!decoder || stat(keywords, &info) != 0 || !S_ISREG(info.st_mode) ||
@@ -209,9 +204,10 @@ bool installDiceRescueWitness(ps_decoder_t* decoder, const char* keywords) {
     }
     // PocketSphinx can skip unknown keywords without reporting failure.
     // Check the bytes of this fixed local experiment before registering it.
-    std::ifstream input(keywords, std::ios::binary);
-    std::array<char, RescueWitnessBytes> bytes{};
-    if (!input.read(bytes.data(), bytes.size()) || input.peek() != std::char_traits<char>::eof() || input.bad()) {
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> input(std::fopen(keywords, "rb"), &std::fclose);
+    std::array<uint8_t, RescueWitnessBytes> bytes{};
+    if (!input || std::fread(bytes.data(), 1, bytes.size(), input.get()) != bytes.size() ||
+        std::fgetc(input.get()) != EOF || std::ferror(input.get())) {
         return false;
     }
     uint64_t fingerprint = 0xcbf29ce484222325;
@@ -278,7 +274,7 @@ bool confirmsDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb) {
     return checkDiceScope(pcm, requireFiniteVerb, MaxEndGap);
 }
 
-#if defined(BB_ESMX_D6_DIRECT_HOST) && !defined(ESP_PLATFORM)
+#ifdef BB_ESMX_D6_DIRECT_ENABLED
 bool confirmsCompleteDiceRequest(std::span<const int16_t> pcm) {
     // A compact proposal with a failed phrase check must end at the spotted command.
     constexpr int CompleteRequestEndGap = 8;
