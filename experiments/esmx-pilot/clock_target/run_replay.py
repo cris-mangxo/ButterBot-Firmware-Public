@@ -27,7 +27,7 @@ def run_image(qemu, image, output, timeout):
         "-drive", f"file={image},if=mtd,format=raw",
     ]
     log = output / "qemu.log"
-    stop = re.compile(rb"^BB_CLOCK_(?:PASS|FAIL|MODEL_MISMATCH)\r?$", re.M)
+    stop = re.compile(rb"^BB_CLOCK_(?:PASS|FAIL|MODEL_MISMATCH)\r?\n", re.M)
     with log.open("xb", buffering=0) as dest, selectors.DefaultSelector() as ready:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT)
