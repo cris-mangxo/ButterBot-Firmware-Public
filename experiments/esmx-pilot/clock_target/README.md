@@ -168,3 +168,19 @@ Ejecuta las imágenes en serie con el mismo QEMU y registra también las
 corridas que exceden el presupuesto. Usa la latencia como medición
 comparativa del emulador y conserva aparte el mínimo de PSRAM por
 inferencia. La captura física y los servicios del robot quedan fuera.
+
+### Historial FSG paginado
+
+Para reproducir la variante paginada, agrega `--paged-fsg-history` al
+comando de PocketSphinx que termina en `--release-fsg-results`. Conserva
+`BB_ESMX_RELEASE_FSG_RESULTS=ON` en el arnés. Los historiales confirmados
+se copian en páginas de 256 entradas y sus índices se asignan en el
+mismo orden. Los candidatos pendientes comparten un bloque reutilizable
+para el nodo y su entrada. Cada búsqueda devuelve las páginas al
+consumir el resultado. Las pausas, puntajes, transiciones, umbrales y
+vetos mantienen las reglas del banco de referencia.
+
+Construye y compara con los mismos PCM y ejecuta tres veces en serie
+con `run_replay.py --full-profile`. Registra el peor tiempo, todos los
+excedentes y el mínimo de PSRAM. Los tiempos son del reloj de QEMU y el
+resultado corresponde al arnés aislado.

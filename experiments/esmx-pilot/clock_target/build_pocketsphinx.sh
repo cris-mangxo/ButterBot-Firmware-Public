@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 3 || $# -gt 6 || ( $3 != host && $3 != esp32s3 ) ||
+if [[ $# -lt 3 || $# -gt 7 || ( $3 != host && $3 != esp32s3 ) ||
       ( $# -ge 4 && $4 != --oppose-pool ) ||
       ( $# -ge 5 && $5 != --skip-empty-history ) ||
-      ( $# == 6 && ( $3 != esp32s3 || $6 != --release-fsg-results ) ) ]]; then
-    printf 'Usage: %s POCKETSPHINX_GIT LOCAL_OUTPUT_DIR host|esp32s3 [--oppose-pool [--skip-empty-history [--release-fsg-results]]]\n' "$0" >&2
+      ( $# -ge 6 && ( $3 != esp32s3 || $6 != --release-fsg-results ) ) ||
+      ( $# == 7 && $7 != --paged-fsg-history ) ]]; then
+    printf 'Usage: %s POCKETSPHINX_GIT LOCAL_OUTPUT_DIR host|esp32s3 [--oppose-pool [--skip-empty-history [--release-fsg-results [--paged-fsg-history]]]]\n' "$0" >&2
     exit 2
 fi
 
@@ -77,6 +78,13 @@ if [[ ${6:-} == --release-fsg-results ]]; then
     release_patch="$(dirname "$patch")/pocketsphinx-5.0.4-release-fsg-result.patch"
     (cd -- "$output/source" && git apply --check "$release_patch" && git apply "$release_patch")
     verify_patched_file src/fsg_search.c 8f47aed22709baefaa80b430c6d6ecbb69a2edfc
+fi
+if [[ ${7:-} == --paged-fsg-history ]]; then
+    check_pinned_file src/fsg_history.h
+    history_patch="$(dirname "$patch")/pocketsphinx-5.0.4-paged-fsg-history.patch"
+    (cd -- "$output/source" && git apply --unidiff-zero --check "$history_patch" && git apply --unidiff-zero "$history_patch")
+    verify_patched_file src/fsg_history.c 6d09ae7949aa20d1609b56e01775d64c4ab5f848
+    verify_patched_file src/fsg_history.h 1f4d88b0f749d36ae77cd4594c32055c258b21db
 fi
 cmake -S "$output/source" -B "$output/build" "${flags[@]}"
 cmake --build "$output/build" --target libpocketsphinx.a

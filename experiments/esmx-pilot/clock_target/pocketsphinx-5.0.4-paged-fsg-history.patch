@@ -1,0 +1,215 @@
+diff --git a/src/fsg_history.c b/src/fsg_history.c
+--- a/src/fsg_history.c
++++ b/src/fsg_history.c
+@@ -61,0 +62,64 @@
++/* Keep the upstream maximum number of entries and use smaller pages.
++ * Entries have stable addresses and their IDs still follow append order. */
++enum {
++    HistoryPageSize = 256,
++    HistoryMaxEntries = 16380 * 16380,
++    HistoryMaxPages = (HistoryMaxEntries + HistoryPageSize - 1) / HistoryPageSize
++};
++
++typedef struct pending_history_s {
++    gnode_t node;
++    fsg_hist_entry_t entry;
++} pending_history_t;
++
++static void
++append_history(fsg_history_t *h, const fsg_hist_entry_t *entry)
++{
++    int32 page = h->n_entries / HistoryPageSize;
++    int32 offset = h->n_entries % HistoryPageSize;
++
++    if (h->n_entries == HistoryMaxEntries) {
++        E_ERROR("FSG history exhausted\n");
++        return;
++    }
++
++    if (page == h->page_capacity) {
++        int32 capacity = h->page_capacity ? h->page_capacity * 2 : 8;
++        if (capacity > HistoryMaxPages)
++            capacity = HistoryMaxPages;
++        h->pages = ckd_realloc(h->pages, (size_t)capacity * sizeof(*h->pages));
++        h->page_capacity = capacity;
++    }
++
++    if (offset == 0)
++        h->pages[page] = ckd_malloc(HistoryPageSize * sizeof(*h->pages[page]));
++    h->pages[page][offset] = *entry;
++    ++h->n_entries;
++}
++
++static void
++free_pending(fsg_history_t *h, gnode_t *node)
++{
++    while (node != NULL) {
++        gnode_t *next = gnode_next(node);
++        listelem_free(h->pending_pool, node);
++        node = next;
++    }
++}
++
++static void
++clear_frame_entries(fsg_history_t *h)
++{
++    int32 state, phone, states;
++
++    if (h->frame_entries == NULL)
++        return;
++    states = fsg_model_n_state(h->fsg);
++    for (state = 0; state < states; ++state)
++        for (phone = 0; phone < h->n_ciphone; ++phone)
++            free_pending(h, h->frame_entries[state][phone]);
++
++    ckd_free_2d(h->frame_entries);
++    h->frame_entries = NULL;
++}
++
+@@ -69 +133 @@
+-    h->entries = blkarray_list_init();
++    h->pending_pool = listelem_alloc_init(sizeof(pending_history_t));
+@@ -88,18 +152,4 @@
+-    int32 s, lc, ns, np;
+-    gnode_t *gn;
+-
+-    if (h->fsg) {
+-        ns = fsg_model_n_state(h->fsg);
+-        np = h->n_ciphone;
+-
+-        for (s = 0; s < ns; s++) {
+-            for (lc = 0; lc < np; lc++) {
+-                for (gn = h->frame_entries[s][lc]; gn; gn = gnode_next(gn)) {
+-                    ckd_free(gnode_ptr(gn));
+-                }
+-                glist_free(h->frame_entries[s][lc]);
+-            }
+-        }
+-    }
+-    ckd_free_2d(h->frame_entries);
+-    blkarray_list_free(h->entries);
++    clear_frame_entries(h);
++    fsg_history_reset(h);
++    ckd_free(h->pages);
++    listelem_alloc_free(h->pending_pool);
+@@ -113 +163 @@
+-    if (blkarray_list_n_valid(h->entries) != 0) {
++    if (h->n_entries != 0) {
+@@ -115,6 +165,4 @@
+-        blkarray_list_reset(h->entries);
+-    }
+-
+-    if (h->frame_entries)
+-        ckd_free_2d((void **) h->frame_entries);
+-    h->frame_entries = NULL;
++        fsg_history_reset(h);
++    }
++
++    clear_frame_entries(h);
+@@ -139 +187,2 @@
+-    fsg_hist_entry_t *entry, *new_entry;
++    fsg_hist_entry_t *entry;
++    pending_history_t *pending;
+@@ -143 +192 @@
+-    /* Skip the optimization for the initial dummy entries; always enter them */
++    /* Start-of-utterance entries bypass the per-frame pruning. */
+@@ -145,10 +194,3 @@
+-        new_entry =
+-            (fsg_hist_entry_t *) ckd_calloc(1, sizeof(fsg_hist_entry_t));
+-        new_entry->fsglink = link;
+-        new_entry->frame = frame;
+-        new_entry->score = score;
+-        new_entry->pred = pred;
+-        new_entry->lc = lc;
+-        new_entry->rc = rc;
+-
+-        blkarray_list_append(h->entries, (void *) new_entry);
++        fsg_hist_entry_t initial = { .fsglink = link, .frame = frame, .score = score,
++                                    .pred = pred, .lc = lc, .rc = rc };
++        append_history(h, &initial);
+@@ -176,14 +218,7 @@
+-    new_entry =
+-        (fsg_hist_entry_t *) ckd_calloc(1, sizeof(fsg_hist_entry_t));
+-    new_entry->fsglink = link;
+-    new_entry->frame = frame;
+-    new_entry->score = score;
+-    new_entry->pred = pred;
+-    new_entry->lc = lc;
+-    new_entry->rc = rc;         /* Note: rc set must be non-empty at this point */
+-
+-    if (!prev_gn) {
+-        h->frame_entries[s][lc] = glist_add_ptr(h->frame_entries[s][lc],
+-                                                (void *) new_entry);
+-        prev_gn = h->frame_entries[s][lc];
+-    }
++    pending = listelem_malloc(h->pending_pool);
++    pending->entry = (fsg_hist_entry_t){ .fsglink = link, .frame = frame, .score = score,
++                                         .pred = pred, .lc = lc, .rc = rc };
++    gnode_ptr(&pending->node) = &pending->entry;
++    gnode_next(&pending->node) = gn;
++    if (!prev_gn)
++        h->frame_entries[s][lc] = &pending->node;
+@@ -191 +226,2 @@
+-        prev_gn = glist_insert_ptr(prev_gn, (void *) new_entry);
++        gnode_next(prev_gn) = &pending->node;
++    prev_gn = &pending->node;
+@@ -202,2 +238,4 @@
+-            ckd_free((void *) entry);
+-            gn = gnode_free(gn, prev_gn);
++            gnode_t *next = gnode_next(gn);
++            gnode_next(prev_gn) = next;
++            listelem_free(h->pending_pool, gn);
++            gn = next;
+@@ -221,3 +258,0 @@
+-    gnode_t *gn;
+-    fsg_hist_entry_t *entry;
+-
+@@ -230,6 +265,6 @@
+-            glist_t entries = row[lc];
+-            if (entries == NULL)
+-                continue;
+-            for (gn = entries; gn; gn = gnode_next(gn)) {
+-                entry = (fsg_hist_entry_t *) gnode_ptr(gn);
+-                blkarray_list_append(h->entries, (void *) entry);
++            gnode_t *node = row[lc];
++            while (node != NULL) {
++                gnode_t *next = gnode_next(node);
++                append_history(h, gnode_ptr(node));
++                listelem_free(h->pending_pool, node);
++                node = next;
+@@ -237,2 +271,0 @@
+-
+-            glist_free(entries);
+@@ -248 +281,3 @@
+-    return ((fsg_hist_entry_t *) blkarray_list_get(h->entries, id));
++    if (id < 0 || id >= h->n_entries)
++        return NULL;
++    return &h->pages[id / HistoryPageSize][id % HistoryPageSize];
+@@ -255 +290,4 @@
+-    blkarray_list_reset(h->entries);
++    int32 page, pages = (h->n_entries + HistoryPageSize - 1) / HistoryPageSize;
++    for (page = 0; page < pages; ++page)
++        ckd_free(h->pages[page]);
++    h->n_entries = 0;
+@@ -262 +300 @@
+-    return (blkarray_list_n_valid(h->entries));
++    return (h->n_entries);
+@@ -270 +308 @@
+-    assert(blkarray_list_n_valid(h->entries) == 0);
++    assert(h->n_entries == 0);
+@@ -295 +333 @@
+-    for (bpidx = 0; bpidx < blkarray_list_n_valid(h->entries); bpidx++) {
++    for (bpidx = 0; bpidx < h->n_entries; bpidx++) {
+diff --git a/src/fsg_history.h b/src/fsg_history.h
+--- a/src/fsg_history.h
++++ b/src/fsg_history.h
+@@ -81 +81 @@
+-#include "util/blkarray_list.h"
++#include "util/listelem_alloc.h"
+@@ -150,2 +150,4 @@
+-    blkarray_list_t *entries;	/* A list of history table entries; the root
+-				   entry is the first element of the list */
++    fsg_hist_entry_t **pages;
++    listelem_alloc_t *pending_pool;
++    int32 n_entries;
++    int32 page_capacity;
