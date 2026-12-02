@@ -163,6 +163,11 @@ extern "C" void app_main() {
         const bool requiredCepstra = item.intent == static_cast<unsigned>(EsMx::Kws::Intent::Butter);
         ok &= cepstra != ButterCepstraStatus::Failed && (!requiredCepstra || usedCepstra);
         std::printf("BB_BUTTER_CEPSTRA used=%u\n", static_cast<unsigned>(usedCepstra));
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+        const bool sharedFrontend = butterSharedFrontendUsed();
+        ok &= !requiredCepstra || sharedFrontend;
+        std::printf("BB_BUTTER_SHARED_FRONTEND used=%u\n", static_cast<unsigned>(sharedFrontend));
+#endif
 #endif
         const auto upstream = recognizeDetailed(item.samples).disposition;
         const bool expected = recognized == item.intent && upstream == item.upstream;

@@ -191,3 +191,18 @@ nativas construidas desde la fuente fijada, con y sin el parche. Usa los
 encabezados públicos, `src` y el directorio de encabezados generados por
 CMake. Comprueba el orden de IDs, la poda, el cruce de páginas, el
 crecimiento de la tabla y el reinicio con la misma gramática.
+
+Con `BB_ESMX_BUTTER_SHARED_FRONTEND=ON`, las búsquedas de palabras clave
+y gramáticas comparten los marcos acústicos completos previos al
+relleno. Se vuelve a calcular el último marco parcial sobre la señal
+cruda con su estado de preénfasis. Cada búsqueda conserva su longitud y
+normaliza sus propios marcos. Si la captura compartida no aplica, el
+arnés usa las dos capturas anteriores. La opción se limita al arnés
+conjunto con cepstras.
+
+El control nativo `butter_acoustic/test_shared_cepstra.c`, compilado con
+`BB_ESMX_BUTTER_SHARED_FRONTEND`, compara flotantes crudos y con relleno
+contra capturas independientes. Recibe la carpeta del modelo y su
+diccionario. Usa PCM mono de 16 bits en la entrada estándar. Una
+entrada vacía ejecuta señales sintéticas con límites de marco y la
+duración máxima.

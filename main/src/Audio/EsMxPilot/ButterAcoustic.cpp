@@ -402,18 +402,54 @@ bool installButterAcousticSearches(ps_decoder_t* decoder, const char* keywords){
 #ifdef BB_ESMX_BUTTER_CEPSTRA
 namespace {
 ButterCepstraStatus cepstraStatus = ButterCepstraStatus::Unused;
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+bool sharedFrontendUsed = false;
+#endif
 }
 
 void resetButterCepstraStatus() {
     cepstraStatus = ButterCepstraStatus::Unused;
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+    sharedFrontendUsed = false;
+#endif
 }
 
 ButterCepstraStatus butterCepstraStatus() {
     return cepstraStatus;
 }
+
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+bool butterSharedFrontendUsed() {
+    return sharedFrontendUsed;
+}
+#endif
 #endif
 
 namespace {
+auto padButterPcm(std::span<const int16_t> pcm){
+    std::unique_ptr<int16_t, decltype(&freeSamples)> buffer(
+        static_cast<int16_t*>(allocSamples((pcm.size() + TailSamples) * sizeof(int16_t))), freeSamples);
+    if(buffer){
+        std::copy(pcm.begin(), pcm.end(), buffer.get());
+        std::fill_n(buffer.get() + pcm.size(), TailSamples, 0);
+    }
+    return buffer;
+}
+
+#ifdef BB_ESMX_BUTTER_CEPSTRA
+using Cepstra = std::unique_ptr<bb_ps_cepstra, decltype(&bb_ps_free_cepstra)>;
+
+bool decodeCepstra(ps_decoder_t* decoder, const char* search, bb_ps_cepstra* cepstra,
+                   int (*replay)(ps_decoder_t*, bb_ps_cepstra*) = bb_ps_replay_cepstra){
+    if(ps_activate_search(decoder, search) < 0 || ps_start_utt(decoder) < 0){
+        return false;
+    }
+    const auto processed = replay(decoder, cepstra);
+    const auto ended = ps_end_utt(decoder);
+    return processed >= 0 && ended >= 0;
+}
+#endif
+
 ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOpposition){
     ButterEvidence result;
     if(pcm.empty() || pcm.size() > Kws::MaxSamples){
@@ -426,45 +462,55 @@ ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOppositio
         return result;
     }
 #endif
-    if(result.lastSpeech < 0 || !decodeAcoustic(decoder, KeywordsSearch, pcm) || !recordHits(decoder, result)){
+    if(result.lastSpeech < 0){
         return result;
     }
-
+#ifdef BB_ESMX_BUTTER_CEPSTRA
+    Cepstra cepstra(nullptr, bb_ps_free_cepstra);
+#endif
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+    if(statelessSearches(decoder)){
+        const auto padded = padButterPcm(pcm);
+        if(padded){
+            cepstra.reset(bb_ps_capture_cepstra_shared(decoder, padded.get(), pcm.size() + TailSamples, pcm.size()));
+        }
+    }
+    const bool heardKeywords = cepstra ? decodeCepstra(decoder, KeywordsSearch, cepstra.get(), bb_ps_replay_raw_cepstra)
+                                      : decodeAcoustic(decoder, KeywordsSearch, pcm);
+    sharedFrontendUsed = cepstra && heardKeywords;
+#else
+    const bool heardKeywords = decodeAcoustic(decoder, KeywordsSearch, pcm);
+#endif
+    if(!heardKeywords || !recordHits(decoder, result)){
+        return result;
+    }
     if(!hasWitness(result)){
         result.complete = true;
         return result;
     }
 
-    std::unique_ptr<int16_t, decltype(&freeSamples)> buffer(
-        static_cast<int16_t*>(allocSamples((pcm.size() + TailSamples) * sizeof(int16_t))), freeSamples);
-    if(!buffer){
-        return result;
-    }
-    std::copy(pcm.begin(), pcm.end(), buffer.get());
-    std::fill_n(buffer.get() + pcm.size(), TailSamples, 0);
 #ifdef BB_ESMX_BUTTER_CEPSTRA
-    const std::unique_ptr<bb_ps_cepstra, decltype(&bb_ps_free_cepstra)> cepstra(
-        bb_ps_capture_cepstra(decoder, buffer.get(), pcm.size() + TailSamples), bb_ps_free_cepstra);
-    if (!cepstra) {
+    if(!cepstra){
+        const auto padded = padButterPcm(pcm);
+        if(padded){
+            cepstra.reset(bb_ps_capture_cepstra(decoder, padded.get(), pcm.size() + TailSamples));
+        }
+    }
+    if(!cepstra){
         cepstraStatus = ButterCepstraStatus::Failed;
         return result;
     }
-    // Cepstra owns its input now. Keep the PCM copy out of the FSG working set.
-    buffer.reset();
     cepstraStatus = ButterCepstraStatus::Used;
-#endif
-    const auto decodeFsg = [&](const char* search){
-#ifdef BB_ESMX_BUTTER_CEPSTRA
-        if(ps_activate_search(decoder, search) < 0 || ps_start_utt(decoder) < 0){
-            return false;
-        }
-        const auto processed = bb_ps_replay_cepstra(decoder, cepstra.get());
-        const auto ended = ps_end_utt(decoder);
-        return processed >= 0 && ended >= 0;
+    const auto decodeFsg = [&](const char* search){ return decodeCepstra(decoder, search, cepstra.get()); };
 #else
-        return decodeAcoustic(decoder, search, {buffer.get(), pcm.size() + TailSamples});
-#endif
+    const auto padded = padButterPcm(pcm);
+    if(!padded){
+        return result;
+    }
+    const auto decodeFsg = [&](const char* search){
+        return decodeAcoustic(decoder, search, {padded.get(), pcm.size() + TailSamples});
     };
+#endif
     {
         const AcousticFsgResult affirmative(decoder);
         if(!decodeFsg(AffirmSearch)){

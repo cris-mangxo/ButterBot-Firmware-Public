@@ -44,6 +44,9 @@ struct ButterEvidence {
 enum class ButterCepstraStatus : uint8_t { Unused, Used, Failed };
 void resetButterCepstraStatus();
 ButterCepstraStatus butterCepstraStatus();
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+bool butterSharedFrontendUsed();
+#endif
 #endif
 
 bool butterOpposesRequest(std::string_view hypothesis);
