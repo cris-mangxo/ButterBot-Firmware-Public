@@ -11,11 +11,6 @@ struct WordFeatures;
 
 namespace EsMx::Pilot {
 
-// Only call on a complete turn eligible for fallback, on the same recognition task.
-Kws::Intent recognizePhonemeFallback(bb::asr::LogMel& frontend, Kws::WordFeatures& words,
-                                    std::span<const int16_t> pcm);
-
-#ifdef BB_ESMX_BUTTER_ACOUSTIC
 struct ButterPhonemeEvidence {
     double posterior = 0;
     double margin = 0;
@@ -23,6 +18,11 @@ struct ButterPhonemeEvidence {
     bool valid = false;
 };
 
+// Optionally carry evidence from the identical trimmed whole turn to Butter.
+Kws::Intent recognizePhonemeFallback(bb::asr::LogMel& frontend, Kws::WordFeatures& words,
+                                    std::span<const int16_t> pcm, ButterPhonemeEvidence* butterWholeTurn = nullptr);
+
+#ifdef BB_ESMX_BUTTER_ACOUSTIC
 ButterPhonemeEvidence measureButterPhonemes(bb::asr::LogMel& frontend, Kws::WordFeatures& words,
                                           std::span<const int16_t> pcm);
 bool butterPhonemesAllowRequest(const ButterPhonemeEvidence& head);

@@ -44,6 +44,13 @@ endif()
 
 option(BB_ESMX_D6_SCOPE_BENCH "Measure the experimental D6 scope in the isolated ESP32-S3 benchmark" OFF)
 option(BB_ESMX_D6_FULL_BENCH "Also measure direct D6 and the rescue witness in the isolated benchmark" OFF)
+option(BB_ESMX_RELEASE_FSG_RESULTS "Release consumed grammar results in the isolated benchmark" OFF)
+if(BB_ESMX_RELEASE_FSG_RESULTS)
+    if(NOT BB_ESMX_D6_FULL_BENCH)
+        message(FATAL_ERROR "The FSG release experiment requires the full joint benchmark")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BB_ESMX_RELEASE_FSG_RESULTS)
+endif()
 option(BB_ESMX_D6_BENCH_TRACE "Print D6 intermediate evidence during the isolated benchmark" OFF)
 option(BB_ESMX_D6_BENCH_OMIT_KWS "Check D6 missing-asset behavior in the isolated benchmark" OFF)
 if(BB_ESMX_D6_FULL_BENCH AND

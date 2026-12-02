@@ -133,6 +133,7 @@ bool conflictingMention(ps_decoder_t* decoder, const Cue& cue) {
 
 std::optional<double> score(ps_decoder_t* decoder, const char* name, std::span<const int16_t> pcm,
                             bool negative, bool prefix) {
+    const AcousticFsgResult result(decoder);
     if (!decodeAcoustic(decoder, name, pcm)) return std::nullopt;
     int32 logScore = 0;
     const auto* heard = ps_get_hyp(decoder, &logScore);

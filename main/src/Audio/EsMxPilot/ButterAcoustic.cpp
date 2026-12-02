@@ -269,6 +269,45 @@ bool matchesObject(const ButterHit& hit, const ButterEvidence& evidence, int spo
            std::abs(spokenEnd - hit.segment.end) <= BoundarySlack;
 }
 
+bool alignsButterRequest(const ButterEvidence& evidence){
+    if(!evidence.affirmative ||
+       evidence.hitCount > evidence.hits.size() || evidence.affirmObject.start < 0){
+        return false;
+    }
+    const bool separatedCourtesy = evidence.courtesyPrefixSamples != 0;
+    if(separatedCourtesy &&
+       (evidence.affirmCourtesy.start <= evidence.affirmObject.end ||
+        evidence.affirmCourtesy.end < evidence.affirmCourtesy.start ||
+        evidence.courtesyPrefixSamples > static_cast<size_t>(evidence.affirmCourtesy.start) * FrameSamples)){
+        return false;
+    }
+    const int spokenEnd = separatedCourtesy ? evidence.speechEndBeforeCourtesy
+                                           : std::min(evidence.affirmObject.end, evidence.lastSpeech);
+    if(spokenEnd < evidence.affirmObject.start ||
+       (evidence.lastSpeech - spokenEnd > UtteranceTail && evidence.courtesyPrefixSamples == 0)){
+        return false;
+    }
+    const auto hits = std::span(evidence.hits).first(evidence.hitCount);
+    return std::none_of(hits.begin(), hits.end(), [&](const ButterHit& hit){
+               return hit.type == ButterTerm::Opposition && hit.segment.score >= CancellationMinimum &&
+                      hit.segment.end >= spokenEnd - CancellationLead;
+           }) &&
+           std::any_of(hits.begin(), hits.end(), [&](const ButterHit& hit){ return matchesObject(hit, evidence, spokenEnd); });
+}
+
+bool statelessSearches(ps_decoder_t* decoder){
+    auto* config = decoder ? ps_get_config(decoder) : nullptr;
+    if(!config){
+        return false;
+    }
+    const auto* cmn = ps_config_str(config, "cmn");
+    const auto* agc = ps_config_str(config, "agc");
+    return cmn && agc && std::string_view(cmn) == "batch" && std::string_view(agc) == "none" &&
+           !ps_config_bool(config, "dither") && !ps_config_bool(config, "remove_noise") &&
+           !ps_config_str(config, "rawlogdir") && !ps_config_str(config, "mfclogdir") &&
+           !ps_config_str(config, "senlogdir");
+}
+
 bool hasWitness(const ButterEvidence& evidence){
     const auto hits = std::span(evidence.hits).first(evidence.hitCount);
     return std::any_of(hits.begin(), hits.end(), qualifiesAsObject);
@@ -374,7 +413,8 @@ ButterCepstraStatus butterCepstraStatus() {
 }
 #endif
 
-ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
+namespace {
+ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOpposition){
     ButterEvidence result;
     if(pcm.empty() || pcm.size() > Kws::MaxSamples){
         return result;
@@ -395,21 +435,22 @@ ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
         return result;
     }
 
-    const std::unique_ptr<int16_t, decltype(&freeSamples)> buffer(
+    std::unique_ptr<int16_t, decltype(&freeSamples)> buffer(
         static_cast<int16_t*>(allocSamples((pcm.size() + TailSamples) * sizeof(int16_t))), freeSamples);
     if(!buffer){
         return result;
     }
     std::copy(pcm.begin(), pcm.end(), buffer.get());
     std::fill_n(buffer.get() + pcm.size(), TailSamples, 0);
-    const std::span<const int16_t> padded(buffer.get(), pcm.size() + TailSamples);
 #ifdef BB_ESMX_BUTTER_CEPSTRA
     const std::unique_ptr<bb_ps_cepstra, decltype(&bb_ps_free_cepstra)> cepstra(
-        bb_ps_capture_cepstra(decoder, padded.data(), padded.size()), bb_ps_free_cepstra);
+        bb_ps_capture_cepstra(decoder, buffer.get(), pcm.size() + TailSamples), bb_ps_free_cepstra);
     if (!cepstra) {
         cepstraStatus = ButterCepstraStatus::Failed;
         return result;
     }
+    // Cepstra owns its input now. Keep the PCM copy out of the FSG working set.
+    buffer.reset();
     cepstraStatus = ButterCepstraStatus::Used;
 #endif
     const auto decodeFsg = [&](const char* search){
@@ -421,17 +462,26 @@ ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
         const auto ended = ps_end_utt(decoder);
         return processed >= 0 && ended >= 0;
 #else
-        return decodeAcoustic(decoder, search, padded);
+        return decodeAcoustic(decoder, search, {buffer.get(), pcm.size() + TailSamples});
 #endif
     };
-    if(!decodeFsg(AffirmSearch)){
+    {
+        const AcousticFsgResult affirmative(decoder);
+        if(!decodeFsg(AffirmSearch)){
+            return result;
+        }
+        result.ranFsg = true;
+        recordAffirmative(decoder, result);
+        if(result.affirmative && result.lastSpeech - result.affirmObject.end > UtteranceTail){
+            locateButterCourtesyPause(pcm, result);
+        }
+    }
+    // Opposition can only reject a viable affirmative. The diagnostic probe
+    // still runs both grammars so its evidence remains comparable.
+    if(!collectOpposition && !alignsButterRequest(result) && statelessSearches(decoder)){
         return result;
     }
-    result.ranFsg = true;
-    recordAffirmative(decoder, result);
-    if(result.affirmative && result.lastSpeech - result.affirmObject.end > UtteranceTail){
-        locateButterCourtesyPause(pcm, result);
-    }
+    const AcousticFsgResult opposing(decoder);
     if(!decodeFsg(OpposeSearch)){
         return result;
     }
@@ -446,45 +496,31 @@ ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
     return result;
 }
 
+}
+
+ButterEvidence measureAcousticButter(std::span<const int16_t> pcm){
+    return measureButter(pcm, true);
+}
+
 bool acceptsAcousticButter(const ButterEvidence& evidence){
-    if(!evidence.complete || !evidence.affirmative || !evidence.ranFsg || evidence.frames <= 0 ||
-       evidence.hitCount > evidence.hits.size() || evidence.affirmObject.start < 0){
-        return false;
-    }
-    const bool separatedCourtesy = evidence.courtesyPrefixSamples != 0;
-    if(separatedCourtesy &&
-       (evidence.affirmCourtesy.start <= evidence.affirmObject.end ||
-        evidence.affirmCourtesy.end < evidence.affirmCourtesy.start ||
-        evidence.courtesyPrefixSamples > static_cast<size_t>(evidence.affirmCourtesy.start) * FrameSamples)){
-        return false;
-    }
-    const int spokenEnd = separatedCourtesy ? evidence.speechEndBeforeCourtesy
-                                           : std::min(evidence.affirmObject.end, evidence.lastSpeech);
-    if(spokenEnd < evidence.affirmObject.start ||
-       (evidence.lastSpeech - spokenEnd > UtteranceTail && evidence.courtesyPrefixSamples == 0)){
-        return false;
-    }
-    if(evidence.opposing &&
-       int64_t(evidence.affirmScore) - evidence.opposeScore <= int64_t(ContrastPerFrame) * evidence.frames){
-        return false;
-    }
-    const auto hits = std::span(evidence.hits).first(evidence.hitCount);
-    return std::none_of(hits.begin(), hits.end(), [&](const ButterHit& hit){
-               return hit.type == ButterTerm::Opposition && hit.segment.score >= CancellationMinimum &&
-                      hit.segment.end >= spokenEnd - CancellationLead;
-           }) &&
-           std::any_of(hits.begin(), hits.end(), [&](const ButterHit& hit){ return matchesObject(hit, evidence, spokenEnd); });
+    return evidence.complete && evidence.ranFsg && evidence.frames > 0 && alignsButterRequest(evidence) &&
+           (!evidence.opposing ||
+            int64_t(evidence.affirmScore) - evidence.opposeScore > int64_t(ContrastPerFrame) * evidence.frames);
 }
 
 std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm, bool allowSeparatedCourtesy){
     if(!ButterModelAssets::ValidationEnabled){
         return {};
     }
-    const auto evidence = measureAcousticButter(pcm);
+    const auto evidence = measureButter(pcm, false);
     if(!acceptsAcousticButter(evidence) || (evidence.courtesyPrefixSamples && !allowSeparatedCourtesy)){
         return {};
     }
     return evidence.courtesyPrefixSamples ? pcm.first(evidence.courtesyPrefixSamples) : pcm;
+}
+
+bool butterSearchesAreStateless(){
+    return statelessSearches(sharedAcousticDecoder());
 }
 
 bool recognizesAcousticButter(std::span<const int16_t> pcm){

@@ -1,0 +1,36 @@
+diff --git a/src/fsg_search.c b/src/fsg_search.c
+--- a/src/fsg_search.c
++++ b/src/fsg_search.c
+@@ -1619,3 +1619,32 @@
+         return 0;
+     return ((const fsg_search_t *) search)->active_list_pool != NULL;
+ }
++
++
++/*
++ * The pilot consumes each FSG result before starting another search. Do not
++ * retain per-utterance backpointers for every grammar in the shared decoder.
++ */
++void
++bb_ps_release_fsg_result(ps_decoder_t *decoder)
++{
++    ps_search_t *search;
++    fsg_search_t *fsgs;
++
++    if (decoder == NULL || decoder->acmod->state != ACMOD_ENDED
++        || (search = decoder->search) == NULL
++        || strcmp(ps_search_type(search), PS_SEARCH_TYPE_FSG) != 0)
++        return;
++
++    fsgs = (fsg_search_t *) search;
++    if (!fsgs->final)
++        return;
++
++    ps_lattice_free(search->dag);
++    search->dag = NULL;
++    search->last_link = NULL;
++    search->post = 0;
++    ckd_free(search->hyp_str);
++    search->hyp_str = NULL;
++    fsg_history_reset(fsgs->history);
++}

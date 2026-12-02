@@ -105,13 +105,26 @@ bool hasAmbiguousDiceFollowUp(std::span<const int16_t> pcm){
 }
 
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
-bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCourtesy = true){
+bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCourtesy,
+                           const ButterPhonemeEvidence& wholeTurn = {}){
+    const auto fullTurnEvidence = [&]{
+        return wholeTurn.valid ? wholeTurn : measureButterPhonemes(frontend, words, pcm);
+    };
+    if(!allowSeparatedCourtesy && butterSearchesAreStateless()){
+        // Weak D6 conflicts only admit Butter on the full turn. Reject with
+        // the compact model first and keep both acoustic gates for positives.
+        return confirmsButterPhonemes(fullTurnEvidence()) && !acousticButterPhonemeInput(pcm, false).empty();
+    }
     const auto request = acousticButterPhonemeInput(pcm, allowSeparatedCourtesy);
-    if(request.empty() || !confirmsButterPhonemes(measureButterPhonemes(frontend, words, request))){
+    if(request.empty()){
         return false;
     }
+    if(request.size() == pcm.size()){
+        return confirmsButterPhonemes(fullTurnEvidence());
+    }
     // Recover intent from the request prefix, but evaluate negation over all speech.
-    return request.size() == pcm.size() || butterPhonemesAllowRequest(measureButterPhonemes(frontend, words, pcm));
+    return confirmsButterPhonemes(measureButterPhonemes(frontend, words, request)) &&
+           butterPhonemesAllowRequest(fullTurnEvidence());
 }
 #endif
 
@@ -149,14 +162,19 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 	const auto decision = recognizeDetailed(pcm);
 #ifdef BB_ESMX_JOKE_FALLBACK
 	if(decision.allowsFallback()){
+#ifdef BB_ESMX_BUTTER_ACOUSTIC
+		ButterPhonemeEvidence wholeTurn;
+		const auto phoneme = recognizePhonemeFallback(frontend, words, pcm, &wholeTurn);
+#else
 		const auto phoneme = recognizePhonemeFallback(frontend, words, pcm);
+#endif
 #ifdef BB_ESMX_CLOCK_ACOUSTIC
 		if(phoneme == Kws::Intent::Unknown && recognizesAcousticClock(pcm)){
 			return Kws::Intent::Time;
 		}
 #endif
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
-		if(phoneme == Kws::Intent::Unknown && confirmsButterRequest(pcm)){
+		if(phoneme == Kws::Intent::Unknown && confirmsButterRequest(pcm, true, wholeTurn)){
 			return Kws::Intent::Butter;
 		}
 #endif

@@ -143,3 +143,28 @@ arnés es una observación de esa corrida, previa a una medición física.
 python3 experiments/esmx-pilot/clock_target/run_replay.py \
   --qemu "$qemu" --image "$image" --cases "$cases" --output "$run_dir" --full-profile
 ```
+
+### Perfil de rendimiento
+
+Para comparar con el perfil conjunto anterior, reconstruye PocketSphinx
+con `--oppose-pool --skip-empty-history --release-fsg-results` para
+`esp32s3`. Ese perfil compila la biblioteca con `-O2` y libera la
+hipótesis, el grafo y los historiales FSG una vez consumidos. Activa
+`BB_ESMX_RELEASE_FSG_RESULTS=ON` solo en el arnés y enlaza la biblioteca
+que incluye esa función. Conserva el modelo CI16, sus diccionarios y el
+mismo orden de casos al comparar.
+
+Mantequilla mantiene la evidencia fonética y los vetos acústicos.
+Con CMN por turno, AGC desactivado y sin funciones que mantengan estado,
+descarta una orden inviable antes de buscar oposición. La ruta de
+conflicto débil también descarta primero con el modelo fonético porque
+solo admite una orden completa. La ruta de cortesía confirma el prefijo
+y reutiliza la evidencia fonética del turno completo para la negación
+cuando ya se obtuvo durante el respaldo de Chiste. Al obtener las
+cepstras, la copia de PCM con relleno deja de formar parte del conjunto
+de trabajo de las dos búsquedas FSG.
+
+Ejecuta las imágenes en serie con el mismo QEMU y registra también las
+corridas que exceden el presupuesto. Usa la latencia como medición
+comparativa del emulador y conserva aparte el mínimo de PSRAM por
+inferencia. La captura física y los servicios del robot quedan fuera.

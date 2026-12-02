@@ -53,6 +53,7 @@ void locateButterCourtesyPause(std::span<const int16_t> pcm, ButterEvidence& evi
 bool acceptsAcousticButter(const ButterEvidence& evidence);
 std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm,
                                                    bool allowSeparatedCourtesy = true);
+bool butterSearchesAreStateless();
 bool recognizesAcousticButter(std::span<const int16_t> pcm);
 
 }

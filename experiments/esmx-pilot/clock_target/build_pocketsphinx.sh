@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 3 || $# -gt 5 || ( $3 != host && $3 != esp32s3 ) ||
+if [[ $# -lt 3 || $# -gt 6 || ( $3 != host && $3 != esp32s3 ) ||
       ( $# -ge 4 && $4 != --oppose-pool ) ||
-      ( $# == 5 && $5 != --skip-empty-history ) ]]; then
-    printf 'Usage: %s POCKETSPHINX_GIT LOCAL_OUTPUT_DIR host|esp32s3 [--oppose-pool [--skip-empty-history]]\n' "$0" >&2
+      ( $# -ge 5 && $5 != --skip-empty-history ) ||
+      ( $# == 6 && ( $3 != esp32s3 || $6 != --release-fsg-results ) ) ]]; then
+    printf 'Usage: %s POCKETSPHINX_GIT LOCAL_OUTPUT_DIR host|esp32s3 [--oppose-pool [--skip-empty-history [--release-fsg-results]]]\n' "$0" >&2
     exit 2
 fi
 
@@ -20,10 +21,14 @@ if [[ $3 == esp32s3 ]]; then
     compiler="$(command -v xtensa-esp32s3-elf-gcc)"
     (cd -- "$output/source" && git apply --unidiff-zero --ignore-space-change --check "$patch" &&
         git apply --unidiff-zero --ignore-space-change "$patch")
+    optimization=-Os
+    if [[ ${6:-} == --release-fsg-results ]]; then
+        optimization=-O2
+    fi
     flags+=(-DCMAKE_BUILD_TYPE= -DCMAKE_SYSTEM_NAME=Generic -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY
             "-DCMAKE_C_COMPILER=$compiler" -DHAVE_POPEN=0
             "-DMATH_LIBRARY=$("$compiler" -print-file-name=libm.a)"
-            "-DCMAKE_C_FLAGS=-Os -mlongcalls -ffunction-sections -fdata-sections -DBB_CLOCK_FSG_ONLY")
+            "-DCMAKE_C_FLAGS=$optimization -mlongcalls -ffunction-sections -fdata-sections -DBB_CLOCK_FSG_ONLY")
 else
     flags+=(-DCMAKE_BUILD_TYPE=Release)
 fi
@@ -67,6 +72,11 @@ if [[ -n $variant_patch ]]; then
     variant_patch="$(dirname "$patch")/$variant_patch"
     (cd -- "$output/source" && git apply --unidiff-zero --check "$variant_patch" && git apply --unidiff-zero "$variant_patch")
     verify_patched_file src/fsg_history.c a0295834a10c10bd5d92cbbb4553994294b5f670
+fi
+if [[ ${6:-} == --release-fsg-results ]]; then
+    release_patch="$(dirname "$patch")/pocketsphinx-5.0.4-release-fsg-result.patch"
+    (cd -- "$output/source" && git apply --check "$release_patch" && git apply "$release_patch")
+    verify_patched_file src/fsg_search.c 8f47aed22709baefaa80b430c6d6ecbb69a2edfc
 fi
 cmake -S "$output/source" -B "$output/build" "${flags[@]}"
 cmake --build "$output/build" --target libpocketsphinx.a

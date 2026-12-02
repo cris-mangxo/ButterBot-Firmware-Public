@@ -38,7 +38,18 @@ extern "C" void* bb_clock_realloc(void* data, size_t bytes) {
 }
 #endif
 
+#ifdef BB_ESMX_RELEASE_FSG_RESULTS
+extern "C" void bb_ps_release_fsg_result(ps_decoder_t* decoder);
+#endif
+
 namespace EsMx::Pilot {
+
+AcousticFsgResult::~AcousticFsgResult(){
+#ifdef BB_ESMX_RELEASE_FSG_RESULTS
+    bb_ps_release_fsg_result(decoder_);
+#endif
+}
+
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
 bool installButterAcousticSearches(ps_decoder_t* decoder, const char* keywords);
 #endif
@@ -177,6 +188,7 @@ bool recognizesAcousticClock(std::span<const int16_t> pcm){
         return false;
     }
     auto* decoder = sharedAcousticDecoder();
+    const AcousticFsgResult result(decoder);
     if(!decodeAcoustic(decoder, "clock", pcm)){
         return false;
     }

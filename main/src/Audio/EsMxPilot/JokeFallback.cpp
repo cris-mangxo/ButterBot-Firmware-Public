@@ -134,11 +134,41 @@ size_t inferView(bb::asr::LogMel& frontend, Kws::WordFeatures& words, std::span<
     return infer(features, Frozen, scratch.workspace, scratch.output) ? count : 0;
 }
 
+#ifdef BB_ESMX_BUTTER_ACOUSTIC
+ButterPhonemeEvidence butterEvidence(const Output& output){
+    constexpr size_t ButterSlot = 1;
+    if(!std::isfinite(output.negation) ||
+       !std::all_of(output.intents.begin(), output.intents.end(), [](float value){ return std::isfinite(value); })){
+        return {};
+    }
+    const double peak = *std::max_element(output.intents.begin(), output.intents.end());
+    double sum = 0;
+    double butter = 0;
+    double other = 0;
+    for(size_t index = 0; index < output.intents.size(); ++index){
+        const double weight = std::exp(static_cast<double>(output.intents[index]) - peak);
+        sum += weight;
+        if(index == ButterSlot){
+            butter = weight;
+        }else{
+            other = std::max(other, weight);
+        }
+    }
+    return {butter / sum, (butter - other) / sum, output.negation, true};
+}
+#endif
+
 }
 
 Kws::Intent recognizePhonemeFallback(bb::asr::LogMel& frontend, Kws::WordFeatures& words,
-                                    std::span<const int16_t> pcm){
+                                    std::span<const int16_t> pcm,
+                                    [[maybe_unused]] ButterPhonemeEvidence* butterWholeTurn){
     using Kws::Intent;
+#ifdef BB_ESMX_BUTTER_ACOUSTIC
+    if(butterWholeTurn){
+        *butterWholeTurn = {};
+    }
+#endif
     if(pcm.size() > Kws::MaxSamples){
         return Intent::Unknown;
     }
@@ -162,6 +192,11 @@ Kws::Intent recognizePhonemeFallback(bb::asr::LogMel& frontend, Kws::WordFeature
     if(jokeFrames && confirmsJoke(scratch->output, jokeFrames, FrozenJoke, scratch->workspace.first)){
         return Intent::Joke;
     }
+#ifdef BB_ESMX_BUTTER_ACOUSTIC
+    if(butterWholeTurn && jokeFrames){
+        *butterWholeTurn = butterEvidence(scratch->output);
+    }
+#endif
 #ifdef BB_ESMX_CLOCK_FALLBACK
     if(clockEligible){
         const bool sameView = jokeFrames && jokePcm.data() == clockPcm.data() && jokePcm.size() == clockPcm.size();
@@ -183,7 +218,6 @@ ButterPhonemeEvidence measureButterPhonemes(bb::asr::LogMel& frontend, Kws::Word
     static_assert(std::string_view(FrozenSha256) ==
                   "1785628e682569e77cdc4e934da8714cf5021b518a2bf745abc76aa24cfd0619");
     constexpr size_t MinFrames = 8;
-    constexpr size_t ButterSlot = 1;
     const auto trimmed = trimTurn(pcm);
     if(trimmed.size() < samplesForFrames(MinFrames)){
         return {};
@@ -192,25 +226,7 @@ ButterPhonemeEvidence measureButterPhonemes(bb::asr::LogMel& frontend, Kws::Word
     if(!scratch || !inferView(frontend, words, trimmed, MinFrames, *scratch)){
         return {};
     }
-    const auto& output = scratch->output;
-    if(!std::isfinite(output.negation) ||
-       !std::all_of(output.intents.begin(), output.intents.end(), [](float value){ return std::isfinite(value); })){
-        return {};
-    }
-    const double peak = *std::max_element(output.intents.begin(), output.intents.end());
-    double sum = 0;
-    double butter = 0;
-    double other = 0;
-    for(size_t index = 0; index < output.intents.size(); ++index){
-        const double weight = std::exp(static_cast<double>(output.intents[index]) - peak);
-        sum += weight;
-        if(index == ButterSlot){
-            butter = weight;
-        }else{
-            other = std::max(other, weight);
-        }
-    }
-    return {butter / sum, (butter - other) / sum, output.negation, true};
+    return butterEvidence(scratch->output);
 }
 
 bool butterPhonemesAllowRequest(const ButterPhonemeEvidence& head){
