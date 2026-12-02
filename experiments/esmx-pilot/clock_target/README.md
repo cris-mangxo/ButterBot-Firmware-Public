@@ -206,3 +206,9 @@ contra capturas independientes. Recibe la carpeta del modelo y su
 diccionario. Usa PCM mono de 16 bits en la entrada estándar. Una
 entrada vacía ejecuta señales sintéticas con límites de marco y la
 duración máxima.
+
+En una abstención elegible para los respaldos, Hora recibe la vista cruda
+del mismo objeto de captura que Mantequilla. Se conserva la precedencia
+de Hora. Si Mantequilla también se abstiene, el objeto ya se liberó al
+llegar a D6. La ruta de conflicto débil sigue preparando su propia
+captura y la captura compartida conserva el PCM original para los vetos.

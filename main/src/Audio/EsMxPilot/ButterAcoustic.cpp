@@ -439,18 +439,10 @@ auto padButterPcm(std::span<const int16_t> pcm){
 #ifdef BB_ESMX_BUTTER_CEPSTRA
 using Cepstra = std::unique_ptr<bb_ps_cepstra, decltype(&bb_ps_free_cepstra)>;
 
-bool decodeCepstra(ps_decoder_t* decoder, const char* search, bb_ps_cepstra* cepstra,
-                   int (*replay)(ps_decoder_t*, bb_ps_cepstra*) = bb_ps_replay_cepstra){
-    if(ps_activate_search(decoder, search) < 0 || ps_start_utt(decoder) < 0){
-        return false;
-    }
-    const auto processed = replay(decoder, cepstra);
-    const auto ended = ps_end_utt(decoder);
-    return processed >= 0 && ended >= 0;
-}
 #endif
 
-ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOpposition){
+ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOpposition,
+                             [[maybe_unused]] bb_ps_cepstra* shared = nullptr){
     ButterEvidence result;
     if(pcm.empty() || pcm.size() > Kws::MaxSamples){
         return result;
@@ -469,15 +461,13 @@ ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOppositio
     Cepstra cepstra(nullptr, bb_ps_free_cepstra);
 #endif
 #ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
-    if(statelessSearches(decoder)){
-        const auto padded = padButterPcm(pcm);
-        if(padded){
-            cepstra.reset(bb_ps_capture_cepstra_shared(decoder, padded.get(), pcm.size() + TailSamples, pcm.size()));
-        }
+    if(!shared){
+        cepstra.reset(prepareButterTurnCepstra(pcm));
+        shared = cepstra.get();
     }
-    const bool heardKeywords = cepstra ? decodeCepstra(decoder, KeywordsSearch, cepstra.get(), bb_ps_replay_raw_cepstra)
+    const bool heardKeywords = shared ? decodeAcousticCepstra(decoder, KeywordsSearch, shared, true)
                                       : decodeAcoustic(decoder, KeywordsSearch, pcm);
-    sharedFrontendUsed = cepstra && heardKeywords;
+    sharedFrontendUsed = shared && heardKeywords;
 #else
     const bool heardKeywords = decodeAcoustic(decoder, KeywordsSearch, pcm);
 #endif
@@ -490,18 +480,19 @@ ButterEvidence measureButter(std::span<const int16_t> pcm, bool collectOppositio
     }
 
 #ifdef BB_ESMX_BUTTER_CEPSTRA
-    if(!cepstra){
+    if(!shared){
         const auto padded = padButterPcm(pcm);
         if(padded){
             cepstra.reset(bb_ps_capture_cepstra(decoder, padded.get(), pcm.size() + TailSamples));
         }
+        shared = cepstra.get();
     }
-    if(!cepstra){
+    if(!shared){
         cepstraStatus = ButterCepstraStatus::Failed;
         return result;
     }
     cepstraStatus = ButterCepstraStatus::Used;
-    const auto decodeFsg = [&](const char* search){ return decodeCepstra(decoder, search, cepstra.get()); };
+    const auto decodeFsg = [&](const char* search){ return decodeAcousticCepstra(decoder, search, shared); };
 #else
     const auto padded = padButterPcm(pcm);
     if(!padded){
@@ -554,11 +545,23 @@ bool acceptsAcousticButter(const ButterEvidence& evidence){
             int64_t(evidence.affirmScore) - evidence.opposeScore > int64_t(ContrastPerFrame) * evidence.frames);
 }
 
-std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm, bool allowSeparatedCourtesy){
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+bb_ps_cepstra* prepareButterTurnCepstra(std::span<const int16_t> pcm){
+    auto* decoder = sharedAcousticDecoder();
+    if(pcm.empty() || pcm.size() > Kws::MaxSamples || !statelessSearches(decoder)){
+        return nullptr;
+    }
+    const auto padded = padButterPcm(pcm);
+    return padded ? bb_ps_capture_cepstra_shared(decoder, padded.get(), pcm.size() + TailSamples, pcm.size()) : nullptr;
+}
+#endif
+
+std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm, bool allowSeparatedCourtesy,
+                                                   bb_ps_cepstra* shared){
     if(!ButterModelAssets::ValidationEnabled){
         return {};
     }
-    const auto evidence = measureButter(pcm, false);
+    const auto evidence = measureButter(pcm, false, shared);
     if(!acceptsAcousticButter(evidence) || (evidence.courtesyPrefixSamples && !allowSeparatedCourtesy)){
         return {};
     }

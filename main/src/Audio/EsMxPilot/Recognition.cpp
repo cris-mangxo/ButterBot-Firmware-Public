@@ -21,6 +21,10 @@
 #include "backup_acoustic_dice.h"
 
 #include <algorithm>
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+#include "cepstra_bridge.h"
+#include <memory>
+#endif
 
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
 #include "ButterAcoustic.h"
@@ -106,7 +110,7 @@ bool hasAmbiguousDiceFollowUp(std::span<const int16_t> pcm){
 
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
 bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCourtesy,
-                           const ButterPhonemeEvidence& wholeTurn = {}){
+                           const ButterPhonemeEvidence& wholeTurn = {}, bb_ps_cepstra* shared = nullptr){
     const auto fullTurnEvidence = [&]{
         return wholeTurn.valid ? wholeTurn : measureButterPhonemes(frontend, words, pcm);
     };
@@ -115,7 +119,7 @@ bool confirmsButterRequest(std::span<const int16_t> pcm, bool allowSeparatedCour
         // the compact model first and keep both acoustic gates for positives.
         return confirmsButterPhonemes(fullTurnEvidence()) && !acousticButterPhonemeInput(pcm, false).empty();
     }
-    const auto request = acousticButterPhonemeInput(pcm, allowSeparatedCourtesy);
+    const auto request = acousticButterPhonemeInput(pcm, allowSeparatedCourtesy, shared);
     if(request.empty()){
         return false;
     }
@@ -168,6 +172,18 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 #else
 		const auto phoneme = recognizePhonemeFallback(frontend, words, pcm);
 #endif
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+		if(phoneme == Kws::Intent::Unknown){
+			const std::unique_ptr<bb_ps_cepstra, decltype(&bb_ps_free_cepstra)> shared(
+			    prepareButterTurnCepstra(pcm), bb_ps_free_cepstra);
+			if(recognizesAcousticClock(pcm, shared.get())){
+				return Kws::Intent::Time;
+			}
+			if(confirmsButterRequest(pcm, true, wholeTurn, shared.get())){
+				return Kws::Intent::Butter;
+			}
+		}
+#else
 #ifdef BB_ESMX_CLOCK_ACOUSTIC
 		if(phoneme == Kws::Intent::Unknown && recognizesAcousticClock(pcm)){
 			return Kws::Intent::Time;
@@ -177,6 +193,7 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 		if(phoneme == Kws::Intent::Unknown && confirmsButterRequest(pcm, true, wholeTurn)){
 			return Kws::Intent::Butter;
 		}
+#endif
 #endif
 #ifdef BB_ESMX_D6_DIRECT_ENABLED
 		if(phoneme == Kws::Intent::Unknown &&

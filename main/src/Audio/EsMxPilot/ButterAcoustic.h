@@ -6,6 +6,8 @@
 #include <span>
 #include <string_view>
 
+struct bb_ps_cepstra;
+
 namespace EsMx::Pilot {
 
 struct ButterSegment {
@@ -46,6 +48,7 @@ void resetButterCepstraStatus();
 ButterCepstraStatus butterCepstraStatus();
 #ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
 bool butterSharedFrontendUsed();
+bb_ps_cepstra* prepareButterTurnCepstra(std::span<const int16_t> pcm);
 #endif
 #endif
 
@@ -55,7 +58,8 @@ ButterEvidence measureAcousticButter(std::span<const int16_t> pcm);
 void locateButterCourtesyPause(std::span<const int16_t> pcm, ButterEvidence& evidence);
 bool acceptsAcousticButter(const ButterEvidence& evidence);
 std::span<const int16_t> acousticButterPhonemeInput(std::span<const int16_t> pcm,
-                                                   bool allowSeparatedCourtesy = true);
+                                                   bool allowSeparatedCourtesy = true,
+                                                   bb_ps_cepstra* shared = nullptr);
 bool butterSearchesAreStateless();
 bool recognizesAcousticButter(std::span<const int16_t> pcm);
 

@@ -1,6 +1,9 @@
 #ifdef BB_ESMX_CLOCK_ACOUSTIC
 #include "ClockAcoustic.h"
 #include "AcousticSearch.h"
+#ifdef BB_ESMX_BUTTER_CEPSTRA
+#include "cepstra_bridge.h"
+#endif
 #if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
 #include "DiceScope.h"
 #endif
@@ -183,13 +186,35 @@ bool decodeAcoustic(ps_decoder_t* decoder, const char* search, std::span<const i
     return processed >= 0 && ended >= 0;
 }
 
-bool recognizesAcousticClock(std::span<const int16_t> pcm){
+#ifdef BB_ESMX_BUTTER_CEPSTRA
+bool decodeAcousticCepstra(ps_decoder_t* decoder, const char* search, bb_ps_cepstra* cepstra,
+                          [[maybe_unused]] bool raw){
+    if(!decoder || ps_activate_search(decoder, search) < 0 || ps_start_utt(decoder) < 0){
+        return false;
+    }
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+    const auto processed = raw ? bb_ps_replay_raw_cepstra(decoder, cepstra) : bb_ps_replay_cepstra(decoder, cepstra);
+#else
+    const auto processed = bb_ps_replay_cepstra(decoder, cepstra);
+#endif
+    const auto ended = ps_end_utt(decoder);
+    return processed >= 0 && ended >= 0;
+}
+#endif
+
+bool recognizesAcousticClock(std::span<const int16_t> pcm, [[maybe_unused]] bb_ps_cepstra* shared){
     if(pcm.empty() || pcm.size() > Kws::MaxSamples){
         return false;
     }
     auto* decoder = sharedAcousticDecoder();
     const AcousticFsgResult result(decoder);
-    if(!decodeAcoustic(decoder, "clock", pcm)){
+#ifdef BB_ESMX_BUTTER_SHARED_FRONTEND
+    const bool decoded = shared ? decodeAcousticCepstra(decoder, "clock", shared, true)
+                                : decodeAcoustic(decoder, "clock", pcm);
+#else
+    const bool decoded = decodeAcoustic(decoder, "clock", pcm);
+#endif
+    if(!decoded){
         return false;
     }
     const auto* hypothesis = ps_get_hyp(decoder, nullptr);
