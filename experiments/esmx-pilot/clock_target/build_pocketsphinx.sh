@@ -83,8 +83,8 @@ if [[ ${7:-} == --paged-fsg-history ]]; then
     check_pinned_file src/fsg_history.h
     history_patch="$(dirname "$patch")/pocketsphinx-5.0.4-paged-fsg-history.patch"
     (cd -- "$output/source" && git apply --unidiff-zero --check "$history_patch" && git apply --unidiff-zero "$history_patch")
-    verify_patched_file src/fsg_history.c 6d09ae7949aa20d1609b56e01775d64c4ab5f848
-    verify_patched_file src/fsg_history.h 1f4d88b0f749d36ae77cd4594c32055c258b21db
+    verify_patched_file src/fsg_history.c 00e7edaea8f259a3bc6e9bf94f476cf30891f8f2
+    verify_patched_file src/fsg_history.h 52cbbbddf4cdb7b9b0a903a52590c9b8f575d89d
 fi
 cmake -S "$output/source" -B "$output/build" "${flags[@]}"
 cmake --build "$output/build" --target libpocketsphinx.a

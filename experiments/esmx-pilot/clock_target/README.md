@@ -176,7 +176,8 @@ comando de PocketSphinx que termina en `--release-fsg-results`. Conserva
 `BB_ESMX_RELEASE_FSG_RESULTS=ON` en el arnés. Los historiales confirmados
 se copian en páginas de 256 entradas y sus índices se asignan en el
 mismo orden. Los candidatos pendientes comparten un bloque reutilizable
-para el nodo y su entrada. Cada búsqueda devuelve las páginas al
+para el nodo y su entrada. El índice de celdas activas recorre solo las
+listas pobladas en orden de estado y teléfono. Cada búsqueda devuelve las páginas al
 consumir el resultado. Las pausas, puntajes, transiciones, umbrales y
 vetos mantienen las reglas del banco de referencia.
 
@@ -184,3 +185,9 @@ Construye y compara con los mismos PCM y ejecuta tres veces en serie
 con `run_replay.py --full-profile`. Registra el peor tiempo, todos los
 excedentes y el mínimo de PSRAM. Los tiempos son del reloj de QEMU y el
 resultado corresponde al arnés aislado.
+
+El control de escritorio `test_paged_history.c` enlaza con las bibliotecas
+nativas construidas desde la fuente fijada, con y sin el parche. Usa los
+encabezados públicos, `src` y el directorio de encabezados generados por
+CMake. Comprueba el orden de IDs, la poda, el cruce de páginas, el
+crecimiento de la tabla y el reinicio con la misma gramática.
