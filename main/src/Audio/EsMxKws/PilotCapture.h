@@ -2,6 +2,9 @@
 
 #ifdef BB_ESMX_PILOT
 #include "Compact.h"
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+#include "Audio/EsMxPilot/Recognition.h"
+#endif
 #include "esp_afe_sr_iface.h"
 #include <atomic>
 #include <freertos/FreeRTOS.h>
@@ -35,14 +38,33 @@ public:
 	// completed inference that abstained. The next start resets this value.
 	Rejection rejection() const { return lastRejection; }
 
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	struct ReplayResult {
+		Kws::Intent intent = Kws::Intent::Unknown;
+		TurnDisposition disposition = TurnDisposition::NoMatch;
+		int64_t inferUs = 0;
+		int64_t workerUs = 0;
+		size_t psramMin = 0;
+		bool butterCepstraOk = false;
+	};
+	// Inject one exact, already assembled turn into the real inference task.
+	std::optional<ReplayResult> replay(std::span<const int16_t> samples);
+#endif
+
 private:
 	enum class Phase { Waiting, Collecting, Classifying, Reported };
 
 	bool append(std::span<const int16_t> samples);
 	std::optional<Kws::Intent> submit(TickType_t now);
 	void classify();
+	void releaseTurn();
 	std::optional<Kws::Intent> reject(Rejection reason);
 
+	#ifdef BB_ESMX_QEMU_APP_REPLAY
+	bool replayTurn = false;
+	int64_t replaySubmittedUs = 0;
+	ReplayResult replayResult;
+#endif
 	int16_t* pcm = nullptr;
 	TaskHandle_t worker = nullptr;
 	SemaphoreHandle_t workerDone = nullptr;

@@ -4,7 +4,7 @@
 #ifdef BB_ESMX_BUTTER_CEPSTRA
 #include "cepstra_bridge.h"
 #endif
-#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
+#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_TARGET)
 #include "DiceScope.h"
 #endif
 
@@ -61,7 +61,7 @@ namespace {
 using Config = std::unique_ptr<ps_config_t, decltype(&ps_config_free)>;
 using Decoder = std::unique_ptr<ps_decoder_t, decltype(&ps_free)>;
 
-#ifdef BB_ESMX_D6_SCOPE_BENCH
+#ifdef BB_ESMX_D6_SCOPE_TARGET
 bool diceScopeInstalled = false;
 #endif
 
@@ -115,7 +115,7 @@ Decoder createDecoder() {
     }
 #endif
 #endif
-#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
+#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_TARGET)
     const std::string diceKeywords = std::string(root) + "/dice-scope.kws";
     // An unavailable optional D6 pack leaves the existing decoder usable.
     const bool scopeReady = installDiceScopeSearches(decoder.get(), diceKeywords.c_str());
@@ -125,7 +125,7 @@ Decoder createDecoder() {
 #else
     const bool ready = scopeReady;
 #endif
-#ifdef BB_ESMX_D6_SCOPE_BENCH
+#ifdef BB_ESMX_D6_SCOPE_TARGET
     diceScopeInstalled = ready;
 #elif defined(BB_ESMX_D6_WITNESS_ENABLED)
     std::fprintf(stderr, "BB_D6_RESCUE_WITNESS installed=%d\n", static_cast<int>(ready));
@@ -148,8 +148,8 @@ std::atomic<ps_decoder_t*> readyDecoder{nullptr};
 }
 
 #ifdef ESP_PLATFORM
-#ifdef BB_ESMX_D6_SCOPE_BENCH
-bool isDiceScopeInstalledInBench() {
+#ifdef BB_ESMX_D6_SCOPE_TARGET
+bool isDiceScopeInstalled() {
     return diceScopeInstalled;
 }
 #endif

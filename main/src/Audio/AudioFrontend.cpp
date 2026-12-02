@@ -329,8 +329,14 @@ AudioFrontend::AudioFrontend(){
 	taskGate = xEventGroupCreate();
 	// RunBit starts cleared so the tasks block at their gate as soon as they start.
 
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	// WebRTC is used in the emulator and needs more processing stack.
+	static constexpr size_t ProcStackBytes = 12 * 1024;
+#else
+	static constexpr size_t ProcStackBytes = 3 * 1024;
+#endif
 	feedTask = std::make_unique<Threaded>([this](){ feedTaskFunc(); }, "AFE_feed", 1, 3 * 1024, 6, 1, true);
-	procTask = std::make_unique<Threaded>([this](){ procTaskFunc(); }, "AFE_proc", 1, 3 * 1024, 5, 1, true);
+	procTask = std::make_unique<Threaded>([this](){ procTaskFunc(); }, "AFE_proc", 1, ProcStackBytes, 5, 1, true);
 
 	feedTask->start();
 	procTask->start();
@@ -566,6 +572,11 @@ void AudioFrontend::loadModel(){
 
 	//Voice activity detection
 	afe_config->vad_init = true;
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	// VADNet invokes an ESP32-S3 vector instruction that this QEMU cannot run.
+	// ESP-SR selects its supported WebRTC VAD when no neural model is named.
+	afe_config->vad_model_name = nullptr;
+#endif
 	afe_config->vad_mode = VAD_MODE_0;
 
 	afe_config->vad_min_speech_ms = 64;
@@ -708,6 +719,12 @@ void AudioFrontend::procTaskFunc(){
 		CMF_LOG(AudioFrontend, LogLevel::Error, "AFE fetch error");
 		return;
 	}
+
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	if(replayFrames.fetch_add(1, std::memory_order_relaxed) == 0){
+		std::printf("BB_APP_AFE_STACK %u\n", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+	}
+#endif
 
 	switch(currentMode){
 		case Mode::Audio:

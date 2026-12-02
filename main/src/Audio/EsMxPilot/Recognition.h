@@ -30,5 +30,8 @@ struct RecognitionDecision {
 // Call from the pilot's single recognition task with a complete, 16 kHz mono turn.
 RecognitionDecision recognizeDetailed(std::span<const int16_t> pcm);
 Kws::Intent recognize(std::span<const int16_t> pcm);
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+Kws::Intent recognize(std::span<const int16_t> pcm, TurnDisposition& upstream);
+#endif
 
 }

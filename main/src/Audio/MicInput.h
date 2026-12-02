@@ -10,6 +10,11 @@ public:
 	 */
 	MicInput(I2S* i2s = nullptr);
 
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	struct VirtualSilence {};
+	explicit MicInput(VirtualSilence) : i2s(nullptr) {}
+#endif
+
 	/**
 	 * Reads and returns a stereo audio buffer
 	 * @param output buffer

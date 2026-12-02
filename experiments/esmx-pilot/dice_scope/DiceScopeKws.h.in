@@ -3,7 +3,7 @@
 
 namespace EsMx::Pilot::DiceScopeAssets {
 inline constexpr uint8_t KeywordFile[]{@DICE_SCOPE_KWS_BYTES@};
-#ifdef BB_ESMX_D6_FULL_BENCH
+#ifdef BB_ESMX_D6_FULL_TARGET
 inline constexpr uint8_t RescueWitnessFile[]{@DICE_WITNESS_KWS_BYTES@};
 #endif
 }

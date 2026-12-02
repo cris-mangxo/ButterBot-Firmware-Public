@@ -115,8 +115,14 @@ public:
 	void loadModel();
 #endif
 	void unloadModel();
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	uint32_t processedReplayFrames() const { return replayFrames.load(std::memory_order_relaxed); }
+#endif
 
 private:
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	std::atomic<uint32_t> replayFrames{0};
+#endif
 	void feedTaskFunc();
 
 	std::unique_ptr<Threaded> feedTask;

@@ -18,10 +18,21 @@ foreach(input_and_path IN ITEMS
     endif()
 endforeach()
 
-foreach(file_and_sha IN ITEMS
+if(BB_ESMX_OPTIMIZED_APP)
+    set(BB_FSG_PINS
+        "fsg_search.c|b5cbf72415785df620ac45576a1287cc42b052624eb73fbe49a3acde06e72dbe"
+        "fsg_history.c|a9f0d42d4ef0452440ccc508a1c4782104c6dee47dea410f922d1c19c072a0ab"
+        "fsg_history.h|eeb360c913f0199257e0f6ca0521b57830c3407692e17f08b93a8910f60402df")
+    set(BB_FSG_BUILD_FLAGS "--oppose-pool --skip-empty-history --release-fsg-results --paged-fsg-history")
+else()
+    set(BB_FSG_PINS
         "fsg_search.c|7e6c4dc78fe55cf75ff5790ef0c0dee6a525e00950302aa41816134f9d3bc5ae"
+        "fsg_history.c|7f5293e8d49ed41b07dfb03bd73f4a37d11b48a7d4e8865732b0bb8d2733342b")
+    set(BB_FSG_BUILD_FLAGS "--oppose-pool --skip-empty-history")
+endif()
+
+foreach(file_and_sha IN ITEMS ${BB_FSG_PINS}
         "fsg_search_internal.h|7ca91296d72185ca1bc6ebb613b7def74617ed402e20985b9aaf0671e5d60a63"
-        "fsg_history.c|7f5293e8d49ed41b07dfb03bd73f4a37d11b48a7d4e8865732b0bb8d2733342b"
         "pocketsphinx_internal.h|d17faa10167bda7483da5f887cefd45685ec85f4e76b3a6c1cf7c99242d24097"
         "acmod.h|5f24689453d032f94a1b0db396bc79a9434a1c4959d6353c33105936c0b33941")
     string(REPLACE "|" ";" pair "${file_and_sha}")
@@ -31,7 +42,7 @@ foreach(file_and_sha IN ITEMS
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${file}")
     file(SHA256 "${file}" actual)
     if(NOT actual STREQUAL reviewed)
-        message(FATAL_ERROR "Unreviewed PocketSphinx source: ${name}. Rebuild with --oppose-pool --skip-empty-history")
+        message(FATAL_ERROR "Unreviewed PocketSphinx source: ${name}. Rebuild with ${BB_FSG_BUILD_FLAGS}")
     endif()
 endforeach()
 

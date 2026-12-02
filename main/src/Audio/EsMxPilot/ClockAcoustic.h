@@ -12,8 +12,8 @@ bool recognizesAcousticClock(std::span<const int16_t> pcm, bb_ps_cepstra* shared
 
 #ifdef ESP_PLATFORM
 bool prepareAcousticClock();
-#ifdef BB_ESMX_D6_SCOPE_BENCH
-bool isDiceScopeInstalledInBench();
+#ifdef BB_ESMX_D6_SCOPE_TARGET
+bool isDiceScopeInstalled();
 #endif
 void startAcousticClockWarmup();
 #endif

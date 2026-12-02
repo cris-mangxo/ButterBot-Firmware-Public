@@ -14,9 +14,8 @@ extern "C" int bb_fsg_opposing_pool_active(const ps_decoder_t*);
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "mbedtls/sha256.h"
+#include "VerifyModelFile.h"
 
-#include <array>
 #include <cstdio>
 #include <cstring>
 
@@ -48,43 +47,8 @@ extern "C" int __wrap_ps_add_jsgf_string(ps_decoder_t* decoder, const char* name
 }
 #endif
 
-namespace {
-using namespace EsMx::Pilot;
-
-bool verifyModelFile(const char* path, const char* expected) {
-    auto* file = std::fopen(path, "rb");
-    if (!file) {
-        return false;
-    }
-    mbedtls_sha256_context state;
-    mbedtls_sha256_init(&state);
-    std::array<unsigned char, 384> block;
-    int result = mbedtls_sha256_starts(&state, 0);
-    while (result == 0) {
-        const auto bytes = std::fread(block.data(), 1, block.size(), file);
-        if (!bytes) {
-            break;
-        }
-        result = mbedtls_sha256_update(&state, block.data(), bytes);
-    }
-    const bool readable = !std::ferror(file);
-    std::fclose(file);
-    std::array<unsigned char, 32> digest;
-    const bool done = result == 0 && mbedtls_sha256_finish(&state, digest.data()) == 0;
-    mbedtls_sha256_free(&state);
-    if (!done || !readable) {
-        return false;
-    }
-    char hex[65]{};
-    for (size_t i = 0; i < digest.size(); ++i) {
-        std::snprintf(hex + 2 * i, 3, "%02x", static_cast<unsigned>(digest[i]));
-    }
-    return std::strcmp(hex, expected) == 0;
-}
-}
-
 extern "C" void app_main() {
-    using EsMx::Pilot::TargetCases;
+    using namespace EsMx::Pilot;
     if (!mountClockModel() ||
         !verifyModelFile("/bbclock/means", ClockTargetMeansSha) ||
         !verifyModelFile("/bbclock/variances", ClockTargetVariancesSha)) {
@@ -129,7 +93,7 @@ extern "C" void app_main() {
 #endif
     bool ok = true;
 #ifdef BB_ESMX_D6_SCOPE_BENCH
-    const bool d6Installed = isDiceScopeInstalledInBench();
+    const bool d6Installed = isDiceScopeInstalled();
 #ifdef BB_ESMX_D6_BENCH_OMIT_KWS
     constexpr bool ExpectD6 = false;
 #else
@@ -145,13 +109,13 @@ extern "C" void app_main() {
 #ifdef BB_ESMX_BUTTER_CEPSTRA
         resetButterCepstraStatus();
 #endif
-#ifdef BB_ESMX_D6_FULL_BENCH
+#ifdef BB_ESMX_D6_FULL_TARGET
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_start());
 #endif
         const auto elapsedStart = esp_timer_get_time();
         const auto recognized = static_cast<unsigned>(recognize(item.samples));
         const auto elapsed = esp_timer_get_time() - elapsedStart;
-#ifdef BB_ESMX_D6_FULL_BENCH
+#ifdef BB_ESMX_D6_FULL_TARGET
         const auto minimumInternal = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         const auto minimumPsram = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
         ESP_ERROR_CHECK(heap_caps_monitor_local_minimum_free_size_stop());

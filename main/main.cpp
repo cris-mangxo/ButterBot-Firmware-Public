@@ -67,6 +67,14 @@
 #include "FaceDet.h"
 #include "Util/ServiceLocator.h"
 
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+#include "Audio/AudioFrontend.h"
+namespace EsMx::Pilot {
+bool hasVirtualReplayEfuse();
+void startAppReplay(AudioFrontend& frontend, AACAudioGenerator& aac);
+}
+#endif
+
 DEFINE_LOG(Butterbot)
 
 class Butterbot : public Application {
@@ -81,6 +89,12 @@ public:
 
 protected:
 	virtual void begin() noexcept override{
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+		if(!EsMx::Pilot::hasVirtualReplayEfuse()){
+			std::puts("BB_APP_WRONG_EFUSE");
+			return;
+		}
+#endif
 		Phrases::preallocate();
 		ListenState::preallocate();
 
@@ -107,8 +121,30 @@ protected:
 
 		if(!SPIFFS::init()){
 			CMF_LOG(Butterbot, LogLevel::Error, "SPIFFS init failed, aborting startup");
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+			std::puts("BB_APP_NO_STORAGE");
+#endif
 			return;
 		}
+
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+		ServiceLocator::SettingsInstance = std::make_unique<Settings>();
+		ServiceLocator::IRStorageInstance = std::make_unique<IRStorage>();
+		ServiceLocator::SpeechGenInstance = std::make_unique<SpeechGen>();
+		ServiceLocator::SpeechAudioGenInstance = std::make_unique<SpeechAudioGen>();
+		ServiceLocator::ControllerStateInstance = std::make_unique<ControllerState>();
+		ServiceLocator::ScenarioRoutineServiceInstance = std::make_unique<ScenarioRoutineService>();
+		ServiceLocator::ObjDetInstance = std::make_unique<ObjDet>();
+		ServiceLocator::MicInputInstance = std::make_unique<MicInput>(MicInput::VirtualSilence{});
+		auto* frontend = registerService<AudioFrontend>();
+		auto* replayAac = registerService<AACAudioGenerator>();
+		if(frontend && replayAac){
+			EsMx::Pilot::startAppReplay(*frontend, *replayAac);
+		}else{
+			std::puts("BB_APP_FAIL");
+		}
+		return;
+#endif
 
 		gpio_install_isr_service(ESP_INTR_FLAG_IRAM);
 

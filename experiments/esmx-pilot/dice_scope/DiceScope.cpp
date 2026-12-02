@@ -1,7 +1,8 @@
-#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
+#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_TARGET)
 #include "DiceScope.h"
 #include "DiceScopeAssets.h"
 #include "Audio/EsMxPilot/AcousticSearch.h"
+#include "Audio/EsMxPilot/ClockAcoustic.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -16,6 +17,15 @@
 
 namespace EsMx::Pilot {
 namespace {
+ps_decoder_t* diceDecoder() {
+    auto* decoder = sharedAcousticDecoder();
+#ifdef BB_ESMX_D6_SCOPE_TARGET
+    // The decoder's acquire load publishes the optional search readiness too.
+    if (decoder && !isDiceScopeInstalled()) return nullptr;
+#endif
+    return decoder;
+}
+
 constexpr int Frame = 160;
 constexpr int MaxFrames = 400;
 constexpr char Spot[] = "dice_r38_spot";
@@ -222,7 +232,7 @@ bool confirmsDiceRescueWitness(std::span<const int16_t> pcm) {
 #ifdef BB_ESMX_D6_SCOPE_TRACE
     std::fputs("BB_D6_RESCUE_WITNESS consulted=1\n", stderr);
 #endif
-    auto* decoder = sharedAcousticDecoder();
+    auto* decoder = diceDecoder();
     if (!decodeAcoustic(decoder, RescueWitness, pcm)) {
         return false;
     }
@@ -238,7 +248,7 @@ bool confirmsDiceRescueWitness(std::span<const int16_t> pcm) {
 
 namespace {
 bool checkDiceScope(std::span<const int16_t> pcm, bool requireFiniteVerb, int maxEndGap) {
-    auto* decoder = sharedAcousticDecoder();
+    auto* decoder = diceDecoder();
     const auto speech = voicedSpan(pcm);
     if (!speech || !decodeAcoustic(decoder, Spot, pcm)) return false;
     const auto body = pickBody(decoder, *speech);

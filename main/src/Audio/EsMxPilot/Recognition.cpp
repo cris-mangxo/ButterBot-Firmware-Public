@@ -3,7 +3,7 @@
 #ifdef BB_ESMX_CLOCK_ACOUSTIC
 #include "ClockAcoustic.h"
 #endif
-#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
+#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_TARGET)
 #include "DiceScope.h"
 #endif
 #ifdef BB_ESMX_JOKE_FALLBACK
@@ -162,8 +162,16 @@ RecognitionDecision recognizeDetailed(std::span<const int16_t> pcm){
 	return decision;
 }
 
-Kws::Intent recognize(std::span<const int16_t> pcm){
+namespace {
+
+Kws::Intent recognizeTurnWithFallback(std::span<const int16_t> pcm,
+                                      [[maybe_unused]] TurnDisposition* upstream){
 	const auto decision = recognizeDetailed(pcm);
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+	if(upstream){
+		*upstream = decision.disposition;
+	}
+#endif
 #ifdef BB_ESMX_JOKE_FALLBACK
 	if(decision.allowsFallback()){
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
@@ -212,7 +220,7 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 		return Kws::Intent::Butter;
 	}
 #endif
-#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_BENCH)
+#if (defined(BB_ESMX_D6_SCOPE_HOST) && !defined(ESP_PLATFORM)) || defined(BB_ESMX_D6_SCOPE_TARGET)
 	if(decision.intent == Kws::Intent::Unknown && decision.disposition == TurnDisposition::DiceNegationConflict &&
 	   confirmsDiceScope(pcm) && !hasAmbiguousDiceFollowUp(pcm)){
 		return Kws::Intent::Dice6;
@@ -220,6 +228,18 @@ Kws::Intent recognize(std::span<const int16_t> pcm){
 #endif
 	return decision.intent;
 }
+
+}
+
+Kws::Intent recognize(std::span<const int16_t> pcm){
+	return recognizeTurnWithFallback(pcm, nullptr);
+}
+
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+Kws::Intent recognize(std::span<const int16_t> pcm, TurnDisposition& upstream){
+	return recognizeTurnWithFallback(pcm, &upstream);
+}
+#endif
 
 }
 #endif

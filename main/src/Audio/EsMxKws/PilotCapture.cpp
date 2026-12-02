@@ -4,6 +4,10 @@
 #include "Audio/EsMxPilot/Recognition.h"
 #include "esp_err.h"
 #include "esp_heap_caps.h"
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+#include "Audio/EsMxPilot/ButterAcoustic.h"
+#include "esp_timer.h"
+#endif
 #include <algorithm>
 #include <cstring>
 
@@ -73,8 +77,12 @@ void PilotCapture::stop(){
 			xTaskNotifyGive(worker);
 		}
 		xSemaphoreTake(workerDone, portMAX_DELAY);
-		worker = nullptr;
 	}
+	releaseTurn();
+}
+
+void PilotCapture::releaseTurn(){
+	worker = nullptr;
 	if(workerDone){
 		vSemaphoreDelete(workerDone);
 		workerDone = nullptr;
@@ -136,10 +144,50 @@ std::optional<Kws::Intent> PilotCapture::submit(TickType_t now){
 void PilotCapture::classify(){
 	ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 	if(submitted.load() && !cancelled.load()){
-		result = recognize({pcm + modelBegin, modelLength});
+		const std::span<const int16_t> turn{pcm + modelBegin, modelLength};
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+		if(replayTurn){
+			resetButterCepstraStatus();
+			const auto startUs = esp_timer_get_time();
+			result = recognize(turn, replayResult.disposition);
+			const auto endUs = esp_timer_get_time();
+			replayResult.inferUs = endUs - startUs;
+			replayResult.workerUs = endUs - replaySubmittedUs;
+			replayResult.psramMin = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+			replayResult.intent = result;
+			replayResult.butterCepstraOk = butterCepstraStatus() != ButterCepstraStatus::Failed &&
+			    (result != Kws::Intent::Butter || butterSharedFrontendUsed());
+		}else
+#endif
+		{
+			result = recognize(turn);
+		}
 		completed.store(true);
 	}
 }
+
+#ifdef BB_ESMX_QEMU_APP_REPLAY
+std::optional<PilotCapture::ReplayResult> PilotCapture::replay(std::span<const int16_t> samples){
+	if(samples.empty() || samples.size() > Kws::MaxSamples || !start()){
+		return std::nullopt;
+	}
+
+	replayTurn = true;
+	replayResult = {};
+	std::memcpy(pcm, samples.data(), samples.size_bytes());
+	modelBegin = 0;
+	modelLength = samples.size();
+	replaySubmittedUs = esp_timer_get_time();
+	submitted.store(true);
+	xTaskNotifyGive(worker);
+
+	xSemaphoreTake(workerDone, portMAX_DELAY);
+	const auto measured = replayResult;
+	releaseTurn();
+	replayTurn = false;
+	return measured;
+}
+#endif
 
 std::optional<Kws::Intent> PilotCapture::reject(Rejection reason){
 	lastRejection = reason;

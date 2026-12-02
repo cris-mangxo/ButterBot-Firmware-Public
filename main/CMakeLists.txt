@@ -19,6 +19,10 @@ option(BB_ESMX_CLOCK_FALLBACK "Build the experimental es-MX Hora fallback" OFF)
 option(BB_ESMX_CLOCK_ACOUSTIC "Include the locally supplied acoustic Hora fallback" OFF)
 option(BB_ESMX_BUTTER_ACOUSTIC "Include the experimental acoustic Mantequilla fallback" OFF)
 option(BB_ESMX_BUTTER_APP_EXPERIMENT "Enable the sealed Mantequilla profile in the compact robot app" OFF)
+option(BB_ESMX_OPTIMIZED_APP "Enable the measured es-MX Butter and D6 acoustic profile" OFF)
+if(BB_ESMX_OPTIMIZED_APP AND NOT BB_ESMX_BUTTER_APP_EXPERIMENT)
+    message(FATAL_ERROR "The optimized es-MX app requires the sealed Mantequilla application profile")
+endif()
 option(BB_ESMX_BUTTER_WEAK_CONFLICT "Evaluate weak D6 conflicts for Mantequilla in the experimental validation profile" OFF)
 if(BB_ESMX_BUTTER_APP_EXPERIMENT AND
    (NOT BB_ESMX_BUTTER_ACOUSTIC OR NOT BB_ESMX_CLOCK_FALLBACK OR NOT BB_ESMX_COMPACT_VOICE))
@@ -112,6 +116,24 @@ endif()
 
 if(BB_ESMX_BUTTER_APP_EXPERIMENT)
     include("${CMAKE_CURRENT_SOURCE_DIR}/../experiments/esmx-pilot/butter_acoustic/app_profile.cmake")
+endif()
+
+if(BB_ESMX_OPTIMIZED_APP)
+    set(BB_ESMX_D6_FULL_TARGET ON)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../experiments/esmx-pilot/dice_scope/target_profile.cmake")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BB_ESMX_OPTIMIZED_APP
+        BB_ESMX_BUTTER_SHARED_FRONTEND BB_ESMX_RELEASE_FSG_RESULTS)
+endif()
+
+option(BB_ESMX_QEMU_APP_REPLAY "Run a private PCM replay in the full robot app under QEMU" OFF)
+if(BB_ESMX_QEMU_APP_REPLAY)
+    if(NOT BB_ESMX_OPTIMIZED_APP OR NOT IS_ABSOLUTE "${BB_ESMX_QEMU_CASES}" OR
+       NOT EXISTS "${BB_ESMX_QEMU_CASES}/ClockTargetCases.h")
+        message(FATAL_ERROR "QEMU app replay needs the optimized app and a local ClockTargetCases.h")
+    endif()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE BB_ESMX_QEMU_APP_REPLAY)
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${BB_ESMX_QEMU_CASES}")
+    target_sources(${COMPONENT_LIB} PRIVATE "../experiments/esmx-pilot/app_target/AppReplay.cpp")
 endif()
 
 if(BB_ESMX_COMPACT_VOICE)

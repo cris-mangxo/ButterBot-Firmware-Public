@@ -15,9 +15,10 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def run_image(qemu, image, output, timeout):
+def run_image(qemu, image, output, timeout, *, efuse_data=bytes(1024), stop=None):
     efuse = output / "efuse.bin"
-    efuse.write_bytes(bytes(1024))
+    with efuse.open("xb") as file:
+        file.write(efuse_data)
     command = [
         str(qemu), "-nographic", "-nic", "none", "-snapshot", "-M", "esp32s3", "-m", "8M",
         "-global", "driver=ssi_psram,property=is_octal,value=true",
@@ -27,7 +28,8 @@ def run_image(qemu, image, output, timeout):
         "-drive", f"file={image},if=mtd,format=raw",
     ]
     log = output / "qemu.log"
-    stop = re.compile(rb"^BB_CLOCK_(?:PASS|FAIL|MODEL_MISMATCH)\r?\n", re.M)
+    if stop is None:
+        stop = re.compile(rb"^BB_CLOCK_(?:PASS|FAIL|MODEL_MISMATCH)\r?\n", re.M)
     with log.open("xb", buffering=0) as dest, selectors.DefaultSelector() as ready:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT)

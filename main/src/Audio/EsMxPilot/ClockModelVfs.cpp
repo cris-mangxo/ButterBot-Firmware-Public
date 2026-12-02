@@ -5,7 +5,7 @@
 #ifdef BB_ESMX_BUTTER_ACOUSTIC
 #include "ButterModelAssets.h"
 #endif
-#if defined(BB_ESMX_D6_SCOPE_BENCH) && !defined(BB_ESMX_D6_BENCH_OMIT_KWS)
+#if defined(BB_ESMX_D6_SCOPE_TARGET) && !defined(BB_ESMX_D6_BENCH_OMIT_KWS)
 #include "DiceScopeKws.h"
 #endif
 #include "esp_vfs.h"
@@ -54,9 +54,9 @@ static_assert(sizeof(MeansQ8) == PackedHeader + 90 * Densities * Dimensions);
 static_assert(sizeof(VariancesQ8) == sizeof(MeansQ8));
 
 constexpr Asset Files[]{
-#if defined(BB_ESMX_D6_SCOPE_BENCH) && !defined(BB_ESMX_D6_BENCH_OMIT_KWS)
+#if defined(BB_ESMX_D6_SCOPE_TARGET) && !defined(BB_ESMX_D6_BENCH_OMIT_KWS)
     {"/dice-scope.kws", DiceScopeAssets::KeywordFile, {}},
-#ifdef BB_ESMX_D6_FULL_BENCH
+#ifdef BB_ESMX_D6_FULL_TARGET
     {"/dice-rescue-witness.kws", DiceScopeAssets::RescueWitnessFile, {}},
 #endif
 #endif

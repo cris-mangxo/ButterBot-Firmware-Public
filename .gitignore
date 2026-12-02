@@ -10,3 +10,4 @@ spiffs.bin
 venv
 
 managed_components
+__pycache__/
